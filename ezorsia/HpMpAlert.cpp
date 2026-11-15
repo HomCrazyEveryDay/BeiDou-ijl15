@@ -2,6 +2,7 @@
 #include "WorldEnvironment.h"
 #include "DailyAdventure.h"
 #include "HardChannelUI.h"
+#include "VisitorsPhase.h"
 #include "ReactorTimingDiagnostics.h"
 #include "MineralBagWnd.h"
 #include "MixedDyeWnd.h"
@@ -785,6 +786,7 @@ static void ProcessPacketBody(void* pThis, void* edx, CInPacket* packet) {
     if (packet) HardChannelUI::ObservePacket(reinterpret_cast<const unsigned char*>(packet->Data), packet->DataLen);
     if (packet && DailyAdventure::HandlePacket(reinterpret_cast<const unsigned char*>(packet->Data), packet->DataLen)) return;
     if (packet && WorldEnvironment::HandlePacket(reinterpret_cast<const unsigned char*>(packet->Data), packet->DataLen)) return;
+    if (packet && VisitorsPhase::HandlePacket(reinterpret_cast<const unsigned char*>(packet->Data), packet->DataLen)) return;
     if (packet) VisitorsTimerTooltip::ObservePacket(
         reinterpret_cast<const unsigned char*>(packet->Data), packet->DataLen);
     if (packet && SetItemBonus::HandlePacket(reinterpret_cast<const unsigned char*>(packet->Data), packet->DataLen)) return;

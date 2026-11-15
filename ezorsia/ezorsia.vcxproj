@@ -194,6 +194,8 @@
     <ClInclude Include="WeatherParticles.h" />
     <ClInclude Include="WeatherScene.h" />
     <ClInclude Include="WeatherGround.h" />
+    <ClInclude Include="VisitorsPhase.h" />
+    <ClInclude Include="VisitorsPhaseModel.h" />
     <ClInclude Include="SetItemBonus.h" />
     <ClInclude Include="SetItemTooltip.h" />
     <ClInclude Include="VisitorsTimerTooltip.h" />
@@ -347,6 +349,9 @@
     <ClCompile Include="DailyAdventure.cpp" />
     <ClCompile Include="WorldEnvironment.cpp" />
     <ClCompile Include="HardChannelUI.cpp" />
+    <ClCompile Include="VisitorsPhase.cpp">
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
     <ClCompile Include="SetItemBonus.cpp" />
     <ClCompile Include="SetItemTooltip.cpp" />
     <ClCompile Include="VisitorsTimerTooltip.cpp" />

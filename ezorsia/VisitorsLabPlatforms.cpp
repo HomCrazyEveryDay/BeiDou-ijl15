@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "VisitorsPhase.h"
 #include "WorldEnvironment.h"
 #include "DailyAdventure.h"
 #include "VisitorsLabPlatforms.h"
@@ -162,6 +163,7 @@ void BindLayers(void* field) {
 void __fastcall LoadHook(void* field, void*, int mapId) {
     WorldEnvironment::Enter(field,mapId);
     DailyAdventure::Enter(field,mapId);
+    VisitorsPhase::Enter(field,mapId);
     if (state.field) {
         ClientLog::Append(ClientLog::Component::Lifecycle,
             "[visitor-lifts] reload oldField=%p newField=%p map=%d updates=%u moves=%u\n",
@@ -178,6 +180,7 @@ void __fastcall LoadHook(void* field, void*, int mapId) {
         }
     }
     nativeLoad(field,mapId);
+    VisitorsPhase::Loaded();
     WorldEnvironment::Loaded();
     DailyAdventure::Loaded();
     if (state.field != field) return;
@@ -273,6 +276,7 @@ void __fastcall ClearHook(void* field, void*) {
     }
     DailyAdventure::Leave(field);
     WorldEnvironment::Leave(field);
+    VisitorsPhase::Leave(field);
     nativeClear(field);
 }
 }

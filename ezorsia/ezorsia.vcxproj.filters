@@ -249,6 +249,12 @@
     <ClInclude Include="WeatherParticles.h" />
     <ClInclude Include="WeatherScene.h" />
     <ClInclude Include="WeatherGround.h" />
+    <ClInclude Include="VisitorsPhase.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="VisitorsPhaseModel.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="SetItemBonus.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -440,6 +446,9 @@
     <ClCompile Include="DailyAdventure.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="WorldEnvironment.cpp" />
     <ClCompile Include="HardChannelUI.cpp" />
+    <ClCompile Include="VisitorsPhase.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="SetItemBonus.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

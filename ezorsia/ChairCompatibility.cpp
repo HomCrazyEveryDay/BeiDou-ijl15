@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "VisitorsPhase.h"
 #include "ChairCompatibility.h"
 #include "ClientLog.h"
 #include "ModernCapeEffects.h"
@@ -305,6 +306,7 @@ void ApplyBodyOffset(void* user, int x, int y, bool sample)
 
 void __fastcall CUserUpdateHook(void* user, void*)
 {
+    VisitorsPhase::UserUpdateScope phase(user);
 	auto before=g_chairs.find(static_cast<BYTE*>(user)+0x88);
 	if(before!=g_chairs.end())RestoreEffects(before->second);
 	g_userUpdate(user);

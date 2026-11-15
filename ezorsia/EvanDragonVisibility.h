@@ -1,6 +1,7 @@
 #pragma once
 #include <windows.h>
 #include <oaidl.h>
+#include "VisitorsPhase.h"
 
 namespace EvanDragonVisibility {
 // 084 507E1F..507F76: riding owner -> alpha (0,0), otherwise (255,255).
@@ -12,7 +13,7 @@ inline HRESULT Update(void* dragon, DWORD& model) {
     void* layer = *reinterpret_cast<void**>(bytes + 0x88);
     if (!owner || !layer) return S_FALSE;
     model = *reinterpret_cast<DWORD*>(owner + 0x544);
-    const LONG opacity = (model / 10000 == 190 || model / 10000 == 193) ? 0 : 255;
+    const LONG opacity = (model / 10000 == 190 || model / 10000 == 193) ? 0 : static_cast<LONG>(VisitorsPhase::UserAlpha(owner));
     using GetAlpha = HRESULT(__stdcall*)(void*, void**);
     using Move = HRESULT(__stdcall*)(void*, LONG, LONG, VARIANT, VARIANT);
     using Release = ULONG(__stdcall*)(void*);

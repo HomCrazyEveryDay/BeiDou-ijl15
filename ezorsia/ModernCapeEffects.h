@@ -3,6 +3,7 @@
 #include "Memory.h"
 #include "CrashReporter.h"
 #include "AvatarActionIds.h"
+#include "VisitorsPhase.h"
 #include <array>
 
 // v83 CAvatar::Update has no modern action-based ItemEff pass. Render the original
@@ -166,7 +167,7 @@ inline void SyncSequence(State& state,void* graphics,void* avatar,void* overlay,
     // Avatar vectors/layers can be absent while a look is being rebuilt.
     // Retry next update instead of permanently disabling this cape.
     if(!origin || !overlay || !parent) {DreamCanvas::Release(state.layer.p);state.layer.p=nullptr;return;}
-    const unsigned color=static_cast<unsigned>(Int(overlay,0xdc));
+    const unsigned color=VisitorsPhase::LimitColor(avatar,static_cast<unsigned>(Int(overlay,0xdc)));
     if(!state.layer.p || state.sequence!=sequence || state.origin!=origin || state.overlay!=parent || state.color!=color) {
         auto replacement=BuildLayer(state.effect.p,sequence,graphics,origin,parent,flip,color);
         DreamCanvas::Release(state.layer.p);state.layer.p=replacement.detach();
@@ -240,6 +241,7 @@ inline void Tick(void* avatar) {
 }
 static void __fastcall Update(void* avatar,void*) {update(avatar);Tick(avatar);}
 static void __fastcall Destroy(void* avatar,void*) {
+    VisitorsPhase::ForgetAvatar(avatar);
     States().erase(avatar);
     if(OnSetEffectsDestroyed())OnSetEffectsDestroyed()(avatar);
     if(OnAvatarDestroyed())OnAvatarDestroyed()(avatar);

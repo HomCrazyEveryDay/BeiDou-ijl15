@@ -3,6 +3,7 @@
 #include "WorldEnvironment.h"
 #include "DailyAdventure.h"
 #include "HardChannelUI.h"
+#include "VisitorsPhase.h"
 #include "NMCO.h"
 #include "ijl15.h"
 #include "GameLaunchSettings.h"
@@ -1322,6 +1323,7 @@ namespace
 		if (!visitorPhaseFieldReady) {
 			ClientLog::Append(ClientLog::Component::Lifecycle, "visitors_lab_platforms_install_failed");
 		}
+		VisitorsPhase::Initialize(visitorPhaseUserReady && evanRuntimeReady, visitorPhaseFieldReady);
 		WorldEnvironment::Initialize(visitorPhaseFieldReady, visitorPhaseUserReady);
         DailyAdventure::Initialize(visitorPhaseFieldReady);
 		HardChannelUI::Initialize();
