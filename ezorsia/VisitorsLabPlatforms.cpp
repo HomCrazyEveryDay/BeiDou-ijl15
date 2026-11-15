@@ -1,4 +1,6 @@
 #include "stdafx.h"
+#include "WorldEnvironment.h"
+#include "DailyAdventure.h"
 #include "VisitorsLabPlatforms.h"
 #include "MixedDyeResources.h"
 #include "ClientLog.h"
@@ -158,6 +160,8 @@ void BindLayers(void* field) {
 }
 
 void __fastcall LoadHook(void* field, void*, int mapId) {
+    WorldEnvironment::Enter(field,mapId);
+    DailyAdventure::Enter(field,mapId);
     if (state.field) {
         ClientLog::Append(ClientLog::Component::Lifecycle,
             "[visitor-lifts] reload oldField=%p newField=%p map=%d updates=%u moves=%u\n",
@@ -174,6 +178,8 @@ void __fastcall LoadHook(void* field, void*, int mapId) {
         }
     }
     nativeLoad(field,mapId);
+    WorldEnvironment::Loaded();
+    DailyAdventure::Loaded();
     if (state.field != field) return;
     state.loading = false;
     try {
@@ -255,6 +261,8 @@ void Tick(void* field, unsigned now) {
 void __fastcall UpdateHook(void* field, void*) {
     Tick(field,clockNow());
     nativeUpdate(field);
+    WorldEnvironment::Update();
+    DailyAdventure::Update();
 }
 void __fastcall ClearHook(void* field, void*) {
     if (state.field) {
@@ -263,6 +271,8 @@ void __fastcall ClearHook(void* field, void*) {
             field,state.field,state.field==field,state.updates,state.moves);
         if (state.field == field) state = {};
     }
+    DailyAdventure::Leave(field);
+    WorldEnvironment::Leave(field);
     nativeClear(field);
 }
 }

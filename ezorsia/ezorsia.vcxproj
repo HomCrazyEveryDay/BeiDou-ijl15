@@ -183,6 +183,17 @@
     <ClInclude Include="VisitorsMovementDiagnostics.h" />
     <ClInclude Include="VisitorsShuttle.h" />
     <ClInclude Include="VisitorsLabPlatforms.h" />
+    <ClInclude Include="DailyAdventure.h" />
+    <ClInclude Include="DailyAdventureModel.h" />
+    <ClInclude Include="DailyAdventureSkin.h" />
+    <ClInclude Include="WorldEnvironment.h" />
+    <ClInclude Include="HardChannelUI.h" />
+    <ClInclude Include="HardChannelModel.h" />
+    <ClInclude Include="HardChannelRibbon.h" />
+    <ClInclude Include="EnvironmentModel.h" />
+    <ClInclude Include="WeatherParticles.h" />
+    <ClInclude Include="WeatherScene.h" />
+    <ClInclude Include="WeatherGround.h" />
     <ClInclude Include="SetItemBonus.h" />
     <ClInclude Include="SetItemTooltip.h" />
     <ClInclude Include="VisitorsTimerTooltip.h" />
@@ -333,6 +344,9 @@
     <ClCompile Include="VisitorsLabPlatforms.cpp">
       <ExceptionHandling>Sync</ExceptionHandling>
     </ClCompile>
+    <ClCompile Include="DailyAdventure.cpp" />
+    <ClCompile Include="WorldEnvironment.cpp" />
+    <ClCompile Include="HardChannelUI.cpp" />
     <ClCompile Include="SetItemBonus.cpp" />
     <ClCompile Include="SetItemTooltip.cpp" />
     <ClCompile Include="VisitorsTimerTooltip.cpp" />

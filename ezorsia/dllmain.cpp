@@ -1,5 +1,8 @@
 // dllmain.cpp : Defines the entry point for the DLL application.
 #include "stdafx.h"
+#include "WorldEnvironment.h"
+#include "DailyAdventure.h"
+#include "HardChannelUI.h"
 #include "NMCO.h"
 #include "ijl15.h"
 #include "GameLaunchSettings.h"
@@ -1227,7 +1230,7 @@ namespace
 		}
 		// ChairCompatibility validates the native CUser::Update prologue.
 		// Install it before Evan timing diagnostics chain a detour on that entry.
-		ChairCompatibility::Install();
+		const bool visitorPhaseUserReady = ChairCompatibility::Install();
 		const bool evanRuntimeReady = EvanRuntime::Install();
 		ClientLog::Append(ClientLog::Component::Lifecycle, "event=evan_runtime_install success=%d mountDiagnostics=packet-v1", evanRuntimeReady);
 		if (!evanRuntimeReady) {
@@ -1315,9 +1318,13 @@ namespace
 		VisitorsMobClimb::Install(GetModuleHandleW(nullptr));
 		VisitorsMovementDiagnostics::Install();
 		VisitorsShuttle::Install(GetModuleHandleW(nullptr));
-		if (!VisitorsLabPlatforms::Install(GetModuleHandleW(nullptr))) {
+		const bool visitorPhaseFieldReady = VisitorsLabPlatforms::Install(GetModuleHandleW(nullptr));
+		if (!visitorPhaseFieldReady) {
 			ClientLog::Append(ClientLog::Component::Lifecycle, "visitors_lab_platforms_install_failed");
 		}
+		WorldEnvironment::Initialize(visitorPhaseFieldReady, visitorPhaseUserReady);
+        DailyAdventure::Initialize(visitorPhaseFieldReady);
+		HardChannelUI::Initialize();
 		SetItemBonus::Install(GetModuleHandleW(nullptr));
 		if (SetItemTooltip::Install(GetModuleHandleW(nullptr))) {
 			VisitorsTimerTooltip::Install(GetModuleHandleW(nullptr));

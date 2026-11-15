@@ -238,6 +238,17 @@
     <ClInclude Include="VisitorsLabPlatforms.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="DailyAdventure.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="DailyAdventureModel.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="DailyAdventureSkin.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="WorldEnvironment.h" />
+    <ClInclude Include="HardChannelUI.h" />
+    <ClInclude Include="HardChannelModel.h" />
+    <ClInclude Include="HardChannelRibbon.h" />
+    <ClInclude Include="EnvironmentModel.h" />
+    <ClInclude Include="WeatherParticles.h" />
+    <ClInclude Include="WeatherScene.h" />
+    <ClInclude Include="WeatherGround.h" />
     <ClInclude Include="SetItemBonus.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -426,6 +437,9 @@
     <ClCompile Include="VisitorsLabPlatforms.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="DailyAdventure.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="WorldEnvironment.cpp" />
+    <ClCompile Include="HardChannelUI.cpp" />
     <ClCompile Include="SetItemBonus.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
