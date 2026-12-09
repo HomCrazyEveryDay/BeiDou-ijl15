@@ -205,8 +205,34 @@ void Client::UpdateGameStartup() {
 	Memory::WriteByte(0x0068E709 + 1, 0x86);
 }
 
+namespace {
+constexpr int kStatusBarHeight = 578;
+constexpr int kStatusBarBodyTop = 507;
+constexpr int kChatWidth = 580;
+constexpr int kQuickSlotLeft = 815;
+constexpr int kQuickSlotWidth = 466;
+constexpr int kQuickSlotHeight = 80;
+// The layer rests at screen height + 1 and rises 80 pixels when expanded.
+// Mouse handlers receive coordinates relative to the status bar window.
+constexpr int kQuickSlotTop = kStatusBarHeight + 1 - kQuickSlotHeight;
+constexpr DWORD kStatusBarHitTest = 0x008DE7DA;
+
+int __fastcall StatusBarHitTest(void* bar, void*, int x, int y, void** child) {
+	if (child) *child = nullptr;
+	const int hit = reinterpret_cast<int(__thiscall*)(void*, int, int, void**)>(kStatusBarHitTest)(
+		bar, x, y, child);
+	if (x < kChatWidth || y >= kStatusBarBodyTop || (child && *child))
+		return hit;
+	// Above the main bar, keep only the visible quickslot background.
+	// The native result already accounts for the collapsed state.
+	if (x < kQuickSlotLeft || x >= kQuickSlotLeft + kQuickSlotWidth || y < kQuickSlotTop)
+		return 0;
+	return hit;
+}
+}
+
 void Client::UpdateResolution() {
-	nStatusBarY = Client::m_nGameHeight - 578;
+	nStatusBarY = Client::m_nGameHeight - kStatusBarHeight;
 
 	Memory::CodeCave(AdjustStatusBar, dwStatusBarVPos, 5);
 	Memory::CodeCave(AdjustStatusBarBG, dwStatusBarBackgroundVPos, 5);
@@ -234,11 +260,14 @@ void Client::UpdateResolution() {
 	Memory::WriteInt(dwTempStatCoolTimeHPos + 3, (m_nGameWidth / 2) - 3);	//lea eax,[eax+esi+397] ; Skill icon cooltime x-pos
 
 	Memory::WriteInt(dwQuickSlotInitVPos + 1, m_nGameHeight + 1);//add eax,533
-	Memory::WriteInt(dwQuickSlotInitHPos + 1, 815); //push 647 //hd800
+	Memory::WriteInt(dwQuickSlotInitHPos + 1, kQuickSlotLeft); //push 647 //hd800
 	Memory::WriteInt(dwQuickSlotVPos + 2, m_nGameHeight + 1);//add esi,533
-	Memory::WriteInt(dwQuickSlotHPos + 1, 815); //push 647 //hd800
-	Memory::WriteInt(dwQuickSlotCWndVPos + 2, (600 - m_nGameHeight) / 2 - 427 - 20); //lea edi,[eax-427]
-	Memory::WriteInt(dwQuickSlotCWndHPos + 2, -815); //lea ebx,[eax-647]
+	Memory::WriteInt(dwQuickSlotHPos + 1, kQuickSlotLeft); //push 647 //hd800
+	Memory::WriteInt(dwQuickSlotCWndVPos + 2, -kQuickSlotTop);
+	Memory::WriteInt(dwQuickSlotCWndHPos + 2, -kQuickSlotLeft);
+	constexpr DWORD hitTestSlot = 0x00B3BA80 + 9 * sizeof(DWORD);
+	if (*reinterpret_cast<DWORD*>(hitTestSlot) == kStatusBarHitTest)
+		Memory::WriteInt(hitTestSlot, reinterpret_cast<DWORD>(&StatusBarHitTest));
 
 	//Memory::WriteInt(dwByteAvatarMegaHPos + 1, m_nGameWidth + 100); //push 800 ; CAvatarMegaphone::ByeAvatarMegaphone ; IWzVector2D::RelMove ##BAK
 	Memory::WriteInt(dwByteAvatarMegaHPos + 1, m_nGameWidth); //push 800 ; CAvatarMegaphone::ByeAvatarMegaphone ; IWzVector2D::RelMove
@@ -513,10 +542,6 @@ void Client::UpdateResolution() {
 	//Memory::WriteInt(0x008D8353 + 1, m_nGameHeight - 46); //bottom frame, character level
 	//Memory::WriteInt(0x008D83D1 + 1, m_nGameHeight - 55); //role
 	//Memory::WriteInt(0x008D8470 + 1, m_nGameHeight - 40); //name of character
-
-	//Memory::WriteInt(0x008DE850 + 1, 580);//quickslotcheckX//interactivity of bottom buttoms
-	//Memory::WriteInt(0x008DE896 + 1, 647);//quickslotcheckX//interactivity of bottom buttoms
-	//Memory::WriteInt(0x008DE82B + 1, 507);///quickslotcheckY //interactivity of bottom buttoms
 
 	//Memory::WriteInt(0x008DA11C + 1, m_nGameHeight - 19);//??likely various status bar UI components
 	//Memory::WriteInt(0x008DA3D4 + 1, m_nGameHeight - 56); //exphpmp % labels
@@ -877,8 +902,9 @@ void Client::LongQuickSlot() {
 	Memory::WriteByte(0x008DE941 + 2, 0x1A); //change cmp 8 --> cmp 26
 
 	//CUIStatusBar::GetShortCutIndexByPos
-	Memory::WriteInt(0x008DE8F4 + 1, (DWORD)&Array_ptShortKeyPos_Fixed_Tooltips + 4);
-	Memory::WriteByte(0x008DE926 + 1, 0x3E);
+	// ESI walks the Y fields, eight bytes per key. Keep the native cmp esi, end.
+	Memory::WriteInt(0x008DE8F4 + 1, reinterpret_cast<DWORD>(Array_ptShortKeyPos) + 4);
+	Memory::WriteInt(0x008DE926 + 2, reinterpret_cast<DWORD>(Array_ptShortKeyPos + sizeof(Array_ptShortKeyPos)));
 
 	//CUIStatusBar::CQuickSlot::DrawSkillCooltime
 	Memory::WriteByte(0x008E099F + 3, 0x1A);

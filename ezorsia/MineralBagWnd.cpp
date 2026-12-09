@@ -70,7 +70,7 @@ auto g_constructZXStringW = reinterpret_cast<DWORD*(__fastcall*)(DWORD*, void*, 
 auto g_getItemIconCanvas = reinterpret_cast<DWORD*(__fastcall*)(DWORD, void*, DWORD*, DWORD, int, DWORD)>(0x005D3BD8);
 auto g_clearToolTip = reinterpret_cast<void(__fastcall*)(void*, void*)>(0x008E6E23);
 template<typename T> T ReadField(size_t offset) { return *reinterpret_cast<T*>(g_state.window + offset); }
-bool IsShown() { return g_state.window && g_state.shown; }
+bool IsShown() { return g_state.windowReady && g_state.shown && g_state.session != 0; }
 int WindowHeight() { return 31 + g_state.capacity / 4 * kCellPitch; }
 void Invalidate();
 void ClearToolTip();
@@ -169,7 +169,7 @@ void SetLayerVisible(DWORD layer, bool show)
 
 void Invalidate()
 {
-    if (!g_state.window)
+    if (!g_state.windowReady)
     {
         return;
     }
@@ -393,6 +393,17 @@ void* __fastcall WindowRefDestructor(void* ref, void*, unsigned int)
     return static_cast<unsigned char*>(ref) - 8;
 }
 
+int __fastcall WindowHitTest(void* window, void*, int x, int y, void** child)
+{
+    // CWndMan tests registered rectangles even when their layers are hidden.
+    if (!IsShown())
+    {
+        if (child) *child = nullptr;
+        return 0;
+    }
+    return reinterpret_cast<int(__thiscall*)(void*, int, int, void**)>(0x00424461)(window, x, y, child);
+}
+
 void InitializeVtables()
 {
     const DWORD primaryTemplate[14] = {
@@ -413,6 +424,7 @@ void InitializeVtables()
     g_state.primaryVtable[1] = reinterpret_cast<DWORD>(&WindowNoopFourArgs);
     g_state.primaryVtable[3] = reinterpret_cast<DWORD>(&WindowOnCreate);
     g_state.primaryVtable[8] = reinterpret_cast<DWORD>(&WindowOnButtonClicked);
+    g_state.primaryVtable[9] = reinterpret_cast<DWORD>(&WindowHitTest);
     g_state.primaryVtable[11] = reinterpret_cast<DWORD>(&WindowDraw);
     g_state.uiVtable[0] = reinterpret_cast<DWORD>(&WindowOnKey);
     g_state.uiVtable[1] = reinterpret_cast<DWORD>(&WindowOnSetFocus);
@@ -469,6 +481,7 @@ void ClearEntries()
 }
 void SetShow(bool show)
 {
+    if (show && (!g_state.windowReady || !g_state.session)) return;
     if (!show && g_state.shown && (g_state.hovered >= 0 || g_state.hoveredTarget != HitTarget::None))
         SetHoverCursor(0);
     g_state.shown = show;
@@ -478,6 +491,9 @@ void SetShow(bool show)
         g_state.dragging = false;
         g_state.hovered = -1;
         g_state.hoveredTarget = g_state.pressedTarget = HitTarget::None;
+        auto manager = *reinterpret_cast<unsigned char**>(kCWndManPtr);
+        if (manager && g_state.window && *reinterpret_cast<void**>(manager + 0x90) == g_state.window + 4)
+            reinterpret_cast<void(__thiscall*)(void*)>(0x009E3AC0)(manager);
     }
     if (!g_state.window) return;
     // Native UI transitions (for example, opening the world map) may only hide a
@@ -512,19 +528,22 @@ bool SendAction(int action, int slot = 0, int itemId = 0, int quantity = 0, int 
     if (action == 1 || action == 2 || (action == 6 && slot != targetSlot)) PlayUiSound(0x4D2);
     return true;
 }
-void Close()
+void DestroyBagWindow()
 {
-    if (g_state.window)
-    {
-        auto manager = *reinterpret_cast<unsigned char**>(kCWndManPtr);
-        if (manager && *reinterpret_cast<void**>(manager + 0x90) == g_state.window + 4)
-            reinterpret_cast<void(__thiscall*)(void*)>(0x009E3AC0)(manager);
-    }
-    if (g_state.session || g_state.pending) SendAction(4);
+    if (!g_state.windowReady) return;
     SetShow(false);
     SetKeyboardFocus(false);
+    // Unregister before reusing the CWnd object on the next open.
+    g_state.windowReady = false;
+    reinterpret_cast<void(__thiscall*)(void*)>(0x009E00AF)(g_state.window);
+}
+void Close()
+{
+    if (g_state.session || g_state.pending) SendAction(4);
     g_state.session = 0;
     g_state.pending = g_state.haveSnapshot = g_state.reopen = false;
+    DestroyBagWindow();
+    ClearEntries();
 }
 bool IsInventoryOpen()
 {
@@ -801,14 +820,15 @@ void __fastcall WindowOnKey(void*,void*,unsigned int key,unsigned int flags)
         reinterpret_cast<void(__thiscall*)(void*,unsigned int,unsigned int)>(0x009E2F05)(
             manager+4,key,flags);
 }
-int __fastcall WindowOnSetFocus(void*,void*,int)
+int __fastcall WindowOnSetFocus(void*,void*,int focused)
 {
-    return 1;
+    return !focused || IsShown();
 }
 void __fastcall WindowSetShow(void*,void*,int show){SetShow(show!=0);}
 int __fastcall WindowIsShown(void*,void*){return IsShown()?1:0;}
 void __fastcall WindowOnMouseButton(void*,void*,unsigned int message,unsigned int,int x,int y)
 {
+    if (!IsShown()) return;
     auto target=TargetAt(x,y);
     int cell=CellAt(x,y);
     if(message==WM_LBUTTONDOWN)
@@ -835,6 +855,7 @@ void __fastcall WindowOnMouseButton(void*,void*,unsigned int message,unsigned in
 }
 int __fastcall WindowOnMouseMove(void*,void*,int x,int y)
 {
+    if (!IsShown()) return 0;
     if(g_state.dragging)
     {
         if((GetAsyncKeyState(VK_LBUTTON)&0x8000)==0)
@@ -863,7 +884,7 @@ int __fastcall WindowOnMouseMove(void*,void*,int x,int y)
     return 0;
 }
 void __fastcall WindowOnMouseEnter(void*,void*,int entered)
-{if(!entered){SetHoverCursor(0);g_state.hovered=-1;g_state.hoveredTarget=HitTarget::None;ClearToolTip();Invalidate();}}
+{if(!entered && IsShown()){SetHoverCursor(0);g_state.hovered=-1;g_state.hoveredTarget=HitTarget::None;ClearToolTip();Invalidate();}}
 bool CreateBagWindow()
 {
     if(g_state.windowReady && g_state.windowCapacity==g_state.capacity)return true;
@@ -871,14 +892,7 @@ bool CreateBagWindow()
     g_state.windowFailed=true;
     __try
     {
-        if(g_state.windowReady)
-        {
-            SetShow(false);
-            SetKeyboardFocus(false);
-            // Destroy only the native window layers/registration, then reuse the CWnd object.
-            reinterpret_cast<void(__thiscall*)(void*)>(0x009E00AF)(g_state.window);
-            g_state.windowReady=false;
-        }
+        DestroyBagWindow();
         if(!g_state.window)
         {
             g_state.window=new unsigned char[kNativeWindowSize]{};
@@ -892,10 +906,14 @@ bool CreateBagWindow()
             ? L"UI/UIWindow.img/MineralBag8/backgrnd" : L"UI/UIWindow.img/MineralBag/backgrnd");
         g_setBackgrnd(g_state.window,nullptr,path,0,0);
         if(!ReadField<DWORD>(0x68))return false;
-        g_state.windowX=(std::max)(0,Client::m_nGameWidth/2);
-        g_state.windowY=(std::max)(0,(Client::m_nGameHeight-WindowHeight())/2);
+        if (g_state.windowCapacity != g_state.capacity)
+        {
+            g_state.windowX=(std::max)(0,Client::m_nGameWidth/2);
+            g_state.windowY=(std::max)(0,(Client::m_nGameHeight-WindowHeight())/2);
+        }
         g_createWnd(g_state.window,nullptr,g_state.windowX,g_state.windowY,
             kWidth,WindowHeight(),10,1,nullptr,0);
+        g_state.windowReady=true;
         if(!g_state.tooltipCreated)
         {
             reinterpret_cast<void(__fastcall*)(void*,void*)>(0x008E49B5)(g_state.tooltip,nullptr);
@@ -910,7 +928,6 @@ bool CreateBagWindow()
         swprintf_s(path,L"UI/Basic.img/ItemNo/%d",i);
         if(!g_state.numbers[i])g_state.numbers[i]=LoadCanvas(path);
     }
-    g_state.windowReady=true;
     g_state.windowCapacity=g_state.capacity;
     g_state.windowFailed=false;
     return true;
@@ -953,7 +970,7 @@ bool MineralBagWnd::HandlePacket(const unsigned char* data,unsigned short length
         entry.name.assign(reinterpret_cast<const char*>(p),size);p+=size;
     }
     if(p!=end)return true;
-    if(!g_state.pending && !IsShown())return true;
+    if(!g_state.pending && !g_state.session)return true;
     if(!g_state.reopen && g_state.session!=0 && session!=0 && session!=g_state.session)return true;
     ClearEntries();g_state.entries=std::move(entries);g_state.count=count;
     g_state.session=session;g_state.revision=revision;g_state.bagSlot=slot;
@@ -965,7 +982,7 @@ void MineralBagWnd::OnFieldUpdate()
     if(!g_state.installed)return;
     // Cover open requests and delayed snapshots as well as the visible state. Without
     // this guard, a server response can reopen the mineral bag after CUIItem was closed.
-    if((IsShown() || g_state.pending || g_state.haveSnapshot || g_state.reopen) && !IsInventoryOpen())
+    if((g_state.session || g_state.pending || g_state.haveSnapshot || g_state.reopen) && !IsInventoryOpen())
     {
         Close();
         return;
@@ -980,14 +997,19 @@ void MineralBagWnd::OnFieldUpdate()
         g_state.haveSnapshot=false;
         if(!g_state.session)
         {
-            SetShow(false);SetKeyboardFocus(false);g_state.reopen=false;return;
+            Close();return;
         }
         int bagId=NativeEtcItemId(g_state.bagSlot);
         if(bagId!=kBagId && bagId!=kSmallBagId){Close();return;}
         g_state.capacity=bagId==kSmallBagId?8:20;
         for(int i=g_state.capacity;i<20;i++)
             if(g_state.entries[i].id){Close();return;}
-        if(CreateBagWindow()){SetShow(true);SetKeyboardFocus(true);}
+        if (CreateBagWindow())
+        {
+            // Only an explicit open may reveal a temporarily hidden bag or take focus.
+            if (g_state.reopen) { SetShow(true); SetKeyboardFocus(true); }
+            else if (IsShown()) Invalidate();
+        }
         else Close();
         g_state.reopen=false;
     }
@@ -999,5 +1021,5 @@ void MineralBagWnd::OnFieldUpdate()
 }
 void MineralBagWnd::OnFieldDispose()
 {
-    Close();ClearEntries();g_state.revision=0;g_state.bagSlot=0;g_state.dragging=false;
+    Close();g_state.revision=0;g_state.bagSlot=0;g_state.dragging=false;
 }
