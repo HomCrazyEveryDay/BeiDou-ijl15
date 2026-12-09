@@ -11,6 +11,9 @@ constexpr DWORD Native(DWORD address) { return address; }
 constexpr DWORD kRangeSite = Native(0x00951417);
 const DWORD kFacingRight = Native(0x0095141D);
 const DWORD kFacingLeft = Native(0x00951433);
+const DWORD kReactorCaller = Native(0x0073592A);
+const DWORD kObjectDeadlineResume = Native(0x00957714);
+const DWORD kObjectSendAttack = Native(0x00957738);
 bool g_installed = false;
 
 // CUserLocal's melee attack has already built the action/weapon rectangle.
@@ -47,22 +50,68 @@ __declspec(naked) void ExtendFirstAttack() {
         jmp dword ptr [kFacingLeft]
     }
 }
+
+// This hit routine also serves three minigame callers. Only CReactorPool's
+// normal hit should use the existing action gate at 95725A as its recovery.
+__declspec(naked) void ReactorRecovery() {
+    __asm {
+        mov eax, [ebp+4]
+        cmp eax, dword ptr [kReactorCaller]
+        je reactor
+        mov ecx, [ebp+10h]
+        mov eax, [ebp+8]
+        jmp dword ptr [kObjectDeadlineResume]
+    reactor:
+        jmp dword ptr [kObjectSendAttack]
+    }
+}
 }
 
 bool AranFirstAttack::Install() {
     if (g_installed) return true;
-    constexpr unsigned char expected[] = {0x83, 0x7d, 0xe8, 0x00, 0x75, 0x16};
-    auto* site = reinterpret_cast<unsigned char*>(kRangeSite);
-    if (std::memcmp(site, expected, sizeof(expected)) != 0) return false;
-    DWORD previous;
-    if (!VirtualProtect(site, sizeof(expected), PAGE_EXECUTE_READWRITE, &previous)) return false;
-    unsigned char patch[] = {0xe9, 0, 0, 0, 0, 0x90};
-    const DWORD relative = reinterpret_cast<DWORD>(&ExtendFirstAttack) - (kRangeSite + 5);
-    std::memcpy(patch + 1, &relative, sizeof(relative));
-    std::memcpy(site, patch, sizeof(patch));
-    FlushInstructionCache(GetCurrentProcess(), site, sizeof(patch));
-    DWORD ignored;
-    VirtualProtect(site, sizeof(patch), previous, &ignored);
+    struct Patch {
+        DWORD address;
+        size_t size;
+        unsigned char expected[6], replacement[6];
+        void (*jump)();
+        DWORD protection;
+    } patches[] = {
+        {kRangeSite, 6, {0x83,0x7d,0xe8,0x00,0x75,0x16}, {0xe9,0,0,0,0,0x90}, ExtendFirstAttack},
+        // Only skill 0 reaches this polearm branch. Skip its extra deadline
+        // store; the native action check at 9510F8 still gates each new swing.
+        {Native(0x00951958), 2, {0x75,0x24}, {0xeb,0x24}},
+        {Native(0x0095770E), 6, {0x8b,0x4d,0x10,0x8b,0x45,0x08}, {0xe9,0,0,0,0,0x90}, ReactorRecovery}
+    };
+    const unsigned char reactorCall[] = {0xe8,0x71,0x18,0x22,0x00};
+    if (std::memcmp(reinterpret_cast<void*>(kReactorCaller - 5), reactorCall, sizeof(reactorCall))) return false;
+    for (auto& patch : patches) {
+        if (std::memcmp(reinterpret_cast<void*>(patch.address), patch.expected, patch.size)) return false;
+        if (patch.jump) {
+            const DWORD relative = reinterpret_cast<DWORD>(patch.jump) - (patch.address + 5);
+            std::memcpy(patch.replacement + 1, &relative, sizeof(relative));
+        }
+    }
+    size_t writable = 0;
+    for (auto& patch : patches) {
+        if (!VirtualProtect(reinterpret_cast<void*>(patch.address), patch.size,
+                            PAGE_EXECUTE_READWRITE, &patch.protection)) break;
+        ++writable;
+    }
+    const bool ready = writable == ARRAYSIZE(patches);
+    if (ready) {
+        for (const auto& patch : patches) {
+            auto* site = reinterpret_cast<void*>(patch.address);
+            std::memcpy(site, patch.replacement, patch.size);
+            FlushInstructionCache(GetCurrentProcess(), site, patch.size);
+        }
+    }
+    // Range and melee recovery share a page. Restore permissions in reverse.
+    while (writable) {
+        auto& patch = patches[--writable];
+        DWORD ignored;
+        VirtualProtect(reinterpret_cast<void*>(patch.address), patch.size, patch.protection, &ignored);
+    }
+    if (!ready) return false;
     g_installed = true;
     return true;
 }
