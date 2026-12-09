@@ -208,6 +208,9 @@
     <ClInclude Include="ChairCompatibility.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="ChairMountPose.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="ChairImageLinks.h">
       <Filter>Header Files</Filter>
     </ClInclude>

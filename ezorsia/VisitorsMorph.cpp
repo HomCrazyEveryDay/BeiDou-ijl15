@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "VisitorsMorph.h"
+#include "VisitorsShuttle.h"
 #include "ClientLog.h"
 #include <cstdio>
 #include <cstring>
@@ -178,14 +179,11 @@ __declspec(naked) void Dispatch() {
     __asm {
         pushfd
         pushad
-        cmp esi, 1065
-        je shuttle
-        cmp esi, 10001065
-        je shuttle
-        cmp esi, 20001065
-        je shuttle
-        cmp esi, 20011065
-        je shuttle
+        push esi
+        call VisitorsShuttle::IsSkill
+        add esp, 4
+        test al, al
+        jnz shuttle
         push esi
         push ebx
         call Matches

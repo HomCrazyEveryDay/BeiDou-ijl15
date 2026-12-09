@@ -12,6 +12,7 @@ struct Seat {
 };
 struct Settings {
     bool weapon=false,cape=false,effect=false;
+    int mount=0;
     std::array<Seat,3> seats;
 };
 inline Settings Read(int id,void* manager=nullptr) {
@@ -19,6 +20,7 @@ inline Settings Read(int id,void* manager=nullptr) {
     wchar_t path[96];swprintf_s(path,L"Item/Install/0301.img/%08d/info",id);
     auto value=ModernCapeEffects::Resource(path,manager);auto info=Query(value.v,PropertyIID());
     if(!info.p)return result;
+    result.mount=Number(info.p,L"tamingMob",0);
     result.weapon=Number(info.p,L"invisibleWeapon",0)!=0;
     result.cape=Number(info.p,L"invisibleCape",0)!=0;
     result.effect=Number(info.p,L"removeEffect",0)!=0;

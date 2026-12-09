@@ -5,7 +5,8 @@
 
 // CItemInfo::GetCharacterImg (5C94A1) returns a resource property which the
 // v83 action loader indexes by the equipped weapon's type. Modern universal
-// cash weapons instead store the common actions under 30 and gun art under 49.
+// cash weapons can store common actions under 30, with a separate gun (49)
+// or katana (54) variant.
 // Supply that schema in memory; retain the original IMG and each real type.
 namespace ModernWeaponResources {
 using namespace MixedDyeResources;
@@ -29,12 +30,22 @@ inline Object Adapt(void* original,Factory factory) {
     for(const auto& key:names)if(Numeric(key))types.insert(key);
     // This exact modern schema and the complete swing/shoot repertoire distinguish
     // a universal weapon from an old sticker restricted to one weapon category.
-    if(types!=std::set<std::wstring>{L"30",L"49"})return Object();
+    const bool hasGun=types==std::set<std::wstring>{L"30",L"49"};
+    const bool hasKatana=types==std::set<std::wstring>{L"30",L"54"};
+    if(!hasGun && !hasKatana)return Object();
     auto cash=Resolve(original,L"info/cash"),slot=Resolve(original,L"info/islot");
     if(cash.v.vt!=VT_I4 || cash.v.lVal!=1 || slot.v.vt!=VT_BSTR || wcscmp(slot.v.bstrVal,L"Wp"))return Object();
     for(const auto* action:{L"stand1",L"stand2",L"swingO1",L"swingT1",L"swingP1",L"stabO1",L"shoot1"}) {
         auto value=Resolve(original,std::wstring(L"30/")+action);
         if(!Query(value.v,PropertyIID()).p)return Object();
+    }
+    if(hasKatana) {
+        // A separate katana action set provides no gun art. Verify the common
+        // shooting poses before exposing the common node to guns as well.
+        for(const auto* action:{L"30/shoot2",L"30/shootF"}) {
+            auto pose=Resolve(original,action);
+            if(!Query(pose.v,PropertyIID()).p)return Object();
+        }
     }
     auto common=Resolve(original,L"30");
     if(!Query(common.v,PropertyIID()).p)return Object();
@@ -42,6 +53,7 @@ inline Object Adapt(void* original,Factory factory) {
     for(const auto& key:names){Value value;Get(original,key,&value.v);Put(out.p,key,value.v);}
     for(const auto* key:{L"31",L"32",L"33",L"37",L"38",L"40",L"41",L"42",L"43",L"44",L"45",L"46",L"47",L"48"})
         Put(out.p,key,common.v);
+    if(hasKatana)Put(out.p,L"49",common.v);
     return out;
 }
 struct Cache {std::recursive_mutex mutex;void* manager=nullptr;std::map<std::wstring,Object> roots;};

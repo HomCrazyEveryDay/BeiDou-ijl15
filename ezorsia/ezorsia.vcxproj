@@ -237,6 +237,7 @@
     <ClInclude Include="ModuleAudit.h" />
     <ClInclude Include="ModuleAuditCrypto.h" />
     <ClInclude Include="ChairCompatibility.h" />
+    <ClInclude Include="ChairMountPose.h" />
     <ClInclude Include="ChairImageLinks.h" />
     <ClInclude Include="SplitChairResources.h" />
     <ClInclude Include="ResourceVariant.h" />

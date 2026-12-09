@@ -4,9 +4,11 @@
 #include "ClientLog.h"
 #include "ModernCapeEffects.h"
 #include "ModernChairResources.h"
+#include "ChairMountPose.h"
 
 #include <array>
 #include <cstring>
+#include <memory>
 #include <oaidl.h>
 
 namespace {
@@ -35,9 +37,17 @@ struct ChairOffset {
 std::array<ChairOffset, 64> g_offsets{};
 using RelMove = HRESULT(__stdcall*)(void* vector, int x, int y, VARIANT time, VARIANT type);
 struct HiddenEffect {MixedDyeResources::Object layer;int visible=0;};
-struct ChairState {int id=0;ModernChairResources::Settings settings;std::vector<HiddenEffect> hidden;};
+struct ChairState {
+    int id=0;
+    ModernChairResources::Settings settings;
+    std::vector<HiddenEffect> hidden;
+    std::unique_ptr<ChairMountPose::Pose> mount;
+};
 std::map<void*,ChairState> g_chairs;
 void RestoreEffects(ChairState& state) {
+    if (state.mount) {
+        try { state.mount->RestoreBody(); } catch (...) { state.mount.reset(); }
+    }
     for(auto& effect:state.hidden) {
         MixedDyeResources::Method<HRESULT(__stdcall*)(void*,int)>(effect.layer.p,0x11c)(effect.layer.p,effect.visible);
     }
@@ -315,7 +325,18 @@ void __fastcall CUserUpdateHook(void* user, void*)
 	if(chair!=g_chairs.end() && *reinterpret_cast<int*>(static_cast<BYTE*>(user)+kActiveChairOffset)!=chair->second.id) {
 		g_chairs.erase(chair);g_refreshAvatar(avatar,1);
 	}
-	else if(chair!=g_chairs.end())HideItemEffects(user,chair->second);
+	else if(chair!=g_chairs.end()) {
+        HideItemEffects(user,chair->second);
+        auto& mount = chair->second.mount;
+        if (mount) try {
+            auto graphics = *reinterpret_cast<void**>(0x00BF14EC);
+            mount->Draw(avatar,graphics,GetTickCount());
+        } catch (...) {
+            try { mount->RestoreBody(); } catch (...) {}
+            mount.reset();
+            CrashReporter::RecordEvent("chair.mount", "item=%d draw_failed",chair->second.id);
+        }
+    }
 	if (auto* offset = FindOffset(user)) {
 		if (*reinterpret_cast<int*>(static_cast<BYTE*>(user) + kActiveChairOffset) != offset->itemId) {
 			ClearOffset(user);
@@ -337,7 +358,16 @@ void __fastcall SetActivePortableChairHook(void* user, void*, int itemId)
 	auto avatar=static_cast<BYTE*>(user)+0x88;
 	bool hadChair=g_chairs.erase(avatar)!=0;
 	if(itemId/10000==301 && *reinterpret_cast<int*>(static_cast<BYTE*>(user)+kActiveChairOffset)==itemId && g_chairs.size()<512) {
-		try {g_chairs.emplace(avatar,ChairState{itemId,ModernChairResources::Read(itemId)});}catch(...){}
+		try {
+            auto& state = g_chairs.emplace(avatar,ChairState{itemId,ModernChairResources::Read(itemId)}).first->second;
+            // The legacy bucket contains hundreds of other mount-chair schemas.
+            // This release verified the rear-only placeholder for the stocking.
+            if (itemId == 3019391 && state.settings.mount / 10000 == 198) {
+                auto pose = std::make_unique<ChairMountPose::Pose>();
+                pose->frames = ChairMountPose::Read(state.settings.mount,*g_chairResourceManager);
+                state.mount = std::move(pose);
+            }
+        } catch (...) {}
 	}
 	if(hadChair || g_chairs.count(avatar))RefreshAvatarHook(avatar,nullptr,1);
 	auto current=g_chairs.find(avatar);if(current!=g_chairs.end())HideItemEffects(user,current->second);

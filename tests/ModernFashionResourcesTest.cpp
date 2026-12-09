@@ -54,7 +54,7 @@ void InitMock(){
 }
 void CheckWeapons(Factory factory,void* manager){
     int adapted=0;
-    for(int id:{1702713,1702804,1703139,1703238,1703243,1703373,1703419,1703425,1703451,1703471,1703552,1703759,1703762}) {
+    for(int id:{1702713,1702804,1703139,1703238,1703243,1703373,1703419,1703425,1703451,1703471,1703552,1703759,1703762,1702570}) {
         wchar_t path[80];swprintf_s(path,L"Character/Weapon/%08d.img",id);
         auto value=ModernCapeEffects::Resource(path,manager);auto original=Query(value.v,PropertyIID());Require(original.p,"weapon exists");
         auto names=Names(original.p);auto replacement=ModernWeaponResources::Adapt(original.p,factory);
@@ -77,12 +77,19 @@ void CheckWeapons(Factory factory,void* manager){
             }
         }
         Require(names==Names(original.p),"source root not mutated");
-        auto a=Resolve(original.p,L"49"),b=Resolve(replacement.p,L"49");Require(MixedDyeResources::Unknown(a.v)==MixedDyeResources::Unknown(b.v),"original gun artwork retained");
+        if(id==1702570) {
+            auto source=Resolve(original.p,L"30/shoot2"),gun=Resolve(replacement.p,L"49/shoot2");
+            Require(Query(gun.v,PropertyIID()).p && MixedDyeResources::Unknown(source.v)==MixedDyeResources::Unknown(gun.v),"snow rabbit gun uses the original common shoot2 action");
+            auto katana=Resolve(original.p,L"54"),retained=Resolve(replacement.p,L"54");
+            Require(MixedDyeResources::Unknown(katana.v)==MixedDyeResources::Unknown(retained.v),"snow rabbit keeps its separate modern katana artwork");
+        } else {
+            auto a=Resolve(original.p,L"49"),b=Resolve(replacement.p,L"49");Require(MixedDyeResources::Unknown(a.v)==MixedDyeResources::Unknown(b.v),"original gun artwork retained");
+        }
     }
-    Require(adapted==11,"eleven universal weapons");
+    Require(adapted==12,"twelve universal weapons");
     auto restricted=New(factory,L"Property",PropertyIID());auto common=New(factory,L"Property",PropertyIID());PutObject(restricted.p,L"30",common.p);
     Require(!ModernWeaponResources::Adapt(restricted.p,factory).p,"single-type restricted weapon is not expanded");
-    std::puts("PASS 13 weapons: 11 adapted, two native, restricted/source/gun preserved");
+    std::puts("PASS 14 weapons: 12 adapted, two native, restricted/source/gun/katana preserved");
 }
 void CheckCapes(Factory factory,void* manager){
     InitMock();void** graph=graphMethods;Layer overlay{layerMethods};
@@ -144,8 +151,9 @@ void CheckEquipmentEffects(Factory factory,void* manager){
     *reinterpret_cast<void**>(avatar+0x10b4)=head.p;*reinterpret_cast<void**>(avatar+0x10b8)=body.p;
     *reinterpret_cast<void**>(avatar+0x10c0)=&face;*reinterpret_cast<void**>(avatar+0x10c8)=&overlay;
     int actions=0;
-    for(int id:{1053910,1053909,1053647,1053646,1073379,1022242,1022241,1006882,1006883,1074003}) {
-        auto effect=EffectFor(id,manager);Require(effect.p,"all ten missing ItemEff dependencies load");
+    for(int id:{1053910,1053909,1053647,1053646,1073379,1022242,1022241,1006882,1006883,1074003,
+                1005617,1102619,1102669,1102811,1102978,1103236,1103298,1103306,1103776,1103996}) {
+        auto effect=EffectFor(id,manager);Require(effect.p,"monthly ItemEff dependency loads");
         State state;state.id=id;state.effect.p=effect.detach();
         for(const auto& name:Names(state.effect.p)) {
             auto value=Resolve(state.effect.p,name);auto frames=Query(value.v,PropertyIID());
@@ -172,8 +180,12 @@ void CheckEquipmentEffects(Factory factory,void* manager){
             Require(layer->frames==8 && layer->z==-3 && state.sequence==L"ladder","shoe ladder artwork stays behind the avatar");
         }
         if(id==1074003){Sync(state,&graph,avatar,&overlay,L"walk2",0);Require(static_cast<Layer*>(state.layer.p)->frames==4 && state.sequence==L"walk2","water shoe action UOL plays walk1 frames");}
+        if(id==1102669) {
+            Require(Number(state.effect.p,L"fixed",0)==1 && layer->frames==6 && layer->origin==head.p && layer->z==1,
+                "fixed snow cape uses its six original stand frames above the head anchor");
+        }
     }
-    Require(live==0,"ten independent item effect layers release");
+    Require(live==0,"monthly item effect layers release");
     const int slots[]={1,3,5,7,9},ids[]={1006882,1022241,1053910,1073379,1103649};
     for(int i=0;i<5;++i)std::memcpy(avatar+0x1d+slots[i]*4,&ids[i],4);
     TickEquipment(avatar,manager,&graph,L"stand1",0);Require(live==5,"hat, eyes, coat, shoes and cape coexist");
@@ -188,7 +200,7 @@ void CheckEquipmentEffects(Factory factory,void* manager){
     int empty=0;std::memcpy(avatar+0x39,&empty,4);TickEquipment(avatar,manager,&graph,L"stand1",0);
     Require(live==4 && !state[7].layer.p && state[9].layer.p,"unequipping shoes releases only their layer");
     States().erase(avatar);Require(live==0,"avatar destruction releases all equipment effects");
-    std::printf("PASS ten additional effects: %d source actions, nested UOLs, five concurrent slots, visibility and lifecycle\n",actions);
+    std::printf("PASS 20 equipment effects: %d source actions, nested UOLs, five concurrent slots, visibility and lifecycle\n",actions);
 }
 void CheckChairCoordinates(void* manager){
     for(auto entry:{POINT{3018197,-72},POINT{3019686,-123},POINT{3018806,-153}}){
@@ -208,6 +220,9 @@ void __fastcall NativePetPrepare(void*,void*){++petPrepares;}
 void __fastcall NativePetDestroy(void*,void*){++petDestructions;}
 int __fastcall ChairAction(void*,void*,int* flip){*flip=chairFlip;return 0;}
 void CheckChairSettings(Factory factory,void* manager){
+    const auto stocking=ModernChairResources::Read(3019391,manager);
+    Require(stocking.mount==1984124 && stocking.weapon && stocking.cape && stocking.effect,
+        "installed split stocking links to its original mount and hides the specified equipment");
     auto pumpkin=ModernChairResources::Read(3019686,manager);
     Require(pumpkin.weapon && pumpkin.cape && pumpkin.effect,"pumpkin source visibility flags");
     auto altar=ModernChairResources::Read(3018806,manager);

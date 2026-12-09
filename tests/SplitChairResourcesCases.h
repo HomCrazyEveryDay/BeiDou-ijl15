@@ -56,13 +56,29 @@ inline void CheckChairs(void* manager) {
     Require(legacy.p,"published chair collection loads");
     auto mergedValue=ModernCapeEffects::Resource(SplitChairResources::LegacyRoot,manager);
     auto merged=Query(mergedValue.v,PropertyIID());Require(merged.p,"combined chair collection loads");
-    Require(Names(merged.p).size()==Names(legacy.p).size()+2,"native root enumeration includes exactly two split chairs");
-    for(const auto& name:Names(legacy.p)) {
+    const auto legacyNames=Names(legacy.p);
+    std::set<std::wstring> expected(legacyNames.begin(),legacyNames.end());
+    std::set<std::wstring> splitNames;
+    for(int group=3010;group<=3019;++group) {
+        wchar_t path[48];swprintf_s(path,L"Item/Install/%05d.img",group);
+        auto value=Native(manager,path);auto bucket=Query(value.v,PropertyIID());
+        if(!bucket.p)continue;
+        for(const auto& name:Names(bucket.p)) {
+            Value rawChair,mergedChair;Get(bucket.p,name,&rawChair.v);Get(merged.p,name,&mergedChair.v);
+            Require(MixedDyeResources::Unknown(rawChair.v)==MixedDyeResources::Unknown(mergedChair.v),"split chair uses the complete original bucket object");
+            splitNames.insert(name);expected.insert(name);
+        }
+    }
+    const auto actual=Names(merged.p);
+    Require(std::set<std::wstring>(actual.begin(),actual.end())==expected,"merged root includes all legacy and split chair IDs");
+    for(const auto& name:legacyNames) {
+        if(splitNames.count(name))continue;
         Value before,after;Get(legacy.p,name,&before.v);Get(merged.p,name,&after.v);
         Require(MixedDyeResources::Unknown(before.v)==MixedDyeResources::Unknown(after.v),"all legacy chair objects preserved without cloning or replacement");
     }
-    for(int id:{3018806,3019686}) {
+    for(int id:{3018806,3019686,3019391}) {
         wchar_t key[20];swprintf_s(key,L"%08d",id);
+        Require(splitNames.count(key)==1,"published chair exists in a split IMG");
         Value old;Get(legacy.p,key,&old.v);Require(SplitChairResources::Empty(old.v),"new chairs removed from legacy IMG");
         auto node=Resolve(merged.p,key);Require(Query(node.v,PropertyIID()).p,"root then item lookup finds split chairs");
         wchar_t direct[128],split[128];

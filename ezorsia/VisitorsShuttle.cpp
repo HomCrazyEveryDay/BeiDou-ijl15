@@ -17,8 +17,8 @@ const DWORD cancelResume = Native(0x0096D8CE), cancelCount = Native(0x0096D8F0);
 bool installed = false;
 LONG failureLogged = 0, missingResourceLogged = 0;
 
-void* __cdecl ShuttleResource(int job) {
-    const int skill = VisitorsShuttle::SkillForJob(job);
+void* __cdecl ShuttleResource(int job, int vehicle) {
+    const int skill = VisitorsShuttle::SkillForJob(job, vehicle);
     void* database = *reinterpret_cast<void**>(Native(0x00BE78DC));
     using FindSkill = void*(__thiscall*)(void*, int);
     void* resource = skill && database
@@ -33,6 +33,8 @@ __declspec(naked) void VehicleGate() {
     __asm {
         cmp eax, 1932037
         je accepted
+        cmp eax, 1932044
+        je accepted
         cmp eax, 1932001
         jmp dword ptr [vehicleResume]
     accepted:
@@ -44,11 +46,15 @@ __declspec(naked) void EffectGate() {
     __asm {
         pushfd
         cmp dword ptr [ebp+8], 1932037
+        je specialMount
+        cmp dword ptr [ebp+8], 1932044
         jne original
+    specialMount:
         pushad
+        push dword ptr [ebp+8]
         push eax
         call ShuttleResource
-        add esp, 4
+        add esp, 8
         mov [ebp-10h], eax
         mov dword ptr [esi+1f4ch], 240
         popad
@@ -156,12 +162,10 @@ bool Failure(const char* reason, DWORD address) {
 }
 }
 
-bool VisitorsShuttle::IsSkill(int skill) {
-    return skill == 1065 || skill == 10001065 || skill == 20001065 || skill == 20011065;
-}
-
-int VisitorsShuttle::SkillForJob(int job) {
-    if (job == 2001 || job == 2200 || (job >= 2210 && job <= 2218)) return 20011065;
+int VisitorsShuttle::SkillForJob(int job, int vehicle) {
+    if (vehicle != 1932037 && vehicle != 1932044) return 0;
+    const int baseSkill = vehicle == 1932044 ? 1089 : 1065;
+    if (job == 2001 || job == 2200 || (job >= 2210 && job <= 2218)) return 20010000 + baseSkill;
     switch (job) {
     case 0: case 100: case 110: case 111: case 112: case 120: case 121: case 122:
     case 130: case 131: case 132: case 200: case 210: case 211: case 212:
@@ -169,12 +173,12 @@ int VisitorsShuttle::SkillForJob(int job) {
     case 300: case 310: case 311: case 312: case 320: case 321: case 322:
     case 400: case 410: case 411: case 412: case 420: case 421: case 422:
     case 500: case 510: case 511: case 512: case 520: case 521: case 522:
-    case 900: case 910: return 1065;
+    case 800: case 900: case 910: return baseSkill;
     case 1000: case 1100: case 1110: case 1111: case 1112:
     case 1200: case 1210: case 1211: case 1212: case 1300: case 1310: case 1311: case 1312:
     case 1400: case 1410: case 1411: case 1412: case 1500: case 1510: case 1511: case 1512:
-        return 10001065;
-    case 2000: case 2100: case 2110: case 2111: case 2112: return 20001065;
+        return 10000000 + baseSkill;
+    case 2000: case 2100: case 2110: case 2111: case 2112: return 20000000 + baseSkill;
     default: return 0;
     }
 }

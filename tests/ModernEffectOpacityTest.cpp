@@ -131,6 +131,59 @@ int main(){
         Check(reinterpret_cast<HRESULT(__cdecl*)(void**,int)>(GetProcAddress(pc,"PcRootNameSpace"))(&ns.p,1));
         BSTR path=SysAllocString(L"Data");Check(Method<HRESULT(__stdcall*)(void*,BSTR)>(fs.p,0x34)(fs.p,path));SysFreeString(path);
         path=SysAllocString(L"/");Check(Method<HRESULT(__stdcall*)(void*,BSTR,void*,int)>(ns.p,0x18)(ns.p,path,fs.p,0));SysFreeString(path);
+        {
+            try {
+            // Actual v83 PCOM canvases and Gr2D backing surface, both facings.
+            ChairMountPose::Pose pose;
+            pose.frames = ChairMountPose::Read(1984124,rm.p);
+            check(pose.frames.size()==12 && pose.frames.back().endTime==2880,"all Christmas chair frames and delays");
+            auto foot=New(create,L"Shape2D#Vector2D",VectorIID());
+            auto rider=New(create,L"Shape2D#Vector2D",VectorIID());
+            auto transparent=canvas(3,0);
+            auto owner=layer(transparent,0,0,3,nullptr,100);
+            Check(Method<HRESULT(__stdcall*)(void*,VARIANT)>(rider.p,0x64)(rider.p,unknown(foot.p)));
+            ChairMountPose::Move(foot.p,23,92);
+            BYTE look[0x1100]{};
+            *reinterpret_cast<void**>(look+0x10b8)=rider.p;
+            *reinterpret_cast<void**>(look+0x10c8)=owner;
+            for(int flip:{0,1}) for(int i=0;i<12;++i) {
+                Check(Method<HRESULT(__stdcall*)(void*,int)>(owner,0xd8)(owner,flip));
+                pose.Draw(look,gr,200+240*(flip*12+i));
+                auto& frame=pose.frames[i];
+                check(pose.current==size_t(i) && frame.endTime==240*(i+1),"source frame sequence");
+                check(Int(rider.p,0x20)==23+(flip?-40:40) && Int(rider.p,0x28)==92+frame.bodyOffset.y,"original seat anchor and facing");
+                auto pixels=sample();
+                const int w=Int(frame.canvas.p,0x40),h=Int(frame.canvas.p,0x48);
+                int compared=0,matched=0;
+                for(int y=12;y<h-12;y+=9)for(int x=12;x<w-12;x+=9) {
+                    auto expected=Pixel(frame.canvas.p,x,y,w,h);
+                    if((expected>>24)!=255)continue;
+                    const int px=23+(flip?frame.origin.x-1-x:x-frame.origin.x);
+                    const int py=92+y-frame.origin.y;
+                    if(px<=-400 || px>=400 || py<=-300 || py>=300)continue;
+                    ++compared;
+                    if((expected&0xffffff)==pixel(pixels,px,py))++matched;
+                }
+                if(compared<=30 || matched*100<compared*98)printf("frame %d flip %d sample %d/%d origin %ld,%ld layer %ld,%ld\n",i,flip,matched,compared,frame.origin.x,frame.origin.y,Int(pose.layer.p,0x20),Int(pose.layer.p,0x28));
+                check(compared>30 && matched*100>=compared*98,"source art rendered at original origin in both directions");
+                pose.RestoreBody();
+                check(Int(rider.p,0x20)==23 && Int(rider.p,0x28)==92,"standing restores native body and foot coordinates");
+            }
+            // A newly constructed avatar vector can exist before its world origin is set.
+            // Dropping the old layer here prevents a frozen chair at its previous map position.
+            auto unbound=New(create,L"Shape2D#Vector2D",VectorIID());
+            *reinterpret_cast<void**>(look+0x10b8)=unbound.p;
+            pose.Draw(look,gr,6000);
+            check(!pose.layer.p,"chair releases old layer while replacement body has no foot origin");
+            Check(Method<HRESULT(__stdcall*)(void*,VARIANT)>(unbound.p,0x64)(unbound.p,unknown(foot.p)));
+            pose.Draw(look,gr,6240);
+            check(pose.layer.p && pose.current==0,"chair recreated when the new body origin is ready");
+            pose.RestoreBody();
+            check(Int(unbound.p,0x20)==23 && Int(unbound.p,0x28)==92,"replacement body restored");
+            release(owner);release(transparent);
+            } catch (HRESULT error) {printf("mount HRESULT %08x\n",error);return 1;}
+            puts("PASS Christmas stocking chair 12 frames, exact rendered source pixels in both facings, seat offsets and standing");
+        }
         auto shield=canvas(500,0xff00ffff);
         auto owner=layer(shield,-250,-250,500,nullptr,100);
         auto center=New(create,L"Shape2D#Vector2D",VectorIID());
