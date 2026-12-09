@@ -21,7 +21,7 @@ void* __fastcall Resource(void* instance, void*, int skill) {
 void InstallTests(HMODULE image) {
     for (const auto& changed : patches) {
         auto* site = reinterpret_cast<unsigned char*>(changed.address);
-        Require(!std::memcmp(site, changed.expected, changed.size), "all five on-disk patch signatures");
+        Require(!std::memcmp(site, changed.expected, changed.size), "on-disk patch signature");
         site[0] ^= 1;
         Require(!VisitorsShuttle::Install(image), "signature mismatch fails closed");
         const int logs = logCount;
@@ -44,6 +44,60 @@ void InstallTests(HMODULE image) {
         Require(information.Protect == PAGE_EXECUTE_READ, "RX protection restored");
         VirtualProtect(site, patch.size, PAGE_EXECUTE_READWRITE, &ignored);
     }
+}
+
+// Run the EXE's mounted-use switch on both sides of installation. Substitute
+// the temp-stat query, displayed warning and outgoing cancel at their call boundaries.
+unsigned char localUser[0x548]{};
+int specialMountActive = 0, canceledSkill = 0, warningCount = 0;
+int __fastcall CheckSpecialMount(int* stat, void*) {
+    Require(stat == &specialMountActive, "native special-mount state receiver");
+    return *stat;
+}
+void __fastcall RecordCancel(void* user, void*, int skill) {
+    Require(user == localUser && canceledSkill == 0, "one cancel for the local character");
+    canceledSkill = skill;
+}
+void __fastcall RecordWarning(void* user, void*) {
+    Require(user == localUser, "mounted warning receiver");
+    ++warningCount;
+}
+enum class MountedResult { ContinueCast, Warning, Inactive, Dismount };
+
+void CheckMountedUse(int vehicle, int skill, bool active, MountedResult expected) {
+    int frame[32]{};
+    int* ebp = frame + 16;
+    ebp[-8] = reinterpret_cast<int>(&specialMountActive);
+    auto state = RegistersFor(ebp);
+    state.edi = reinterpret_cast<DWORD>(localUser);
+    state.esi = skill;
+    Set(localUser, 0x544, vehicle);
+    specialMountActive = active;
+    canceledSkill = warningCount = reached = 0;
+    Invoke(reinterpret_cast<void*>(Native(0x00967160)), &state);
+    Require(reached == (expected == MountedResult::ContinueCast ? 2 : 1), "native cast or mounted return");
+    Require(warningCount == (expected == MountedResult::Warning ? 1 : 0), "mounted-use warning");
+    Require(canceledSkill == (expected == MountedResult::Dismount ? skill : 0), "cancel original skill ID");
+    if (expected != MountedResult::ContinueCast)
+        Require(state.esi == (expected == MountedResult::Dismount ? 1u : 0u), "native use result");
+}
+
+void MountedUseTests(bool patched) {
+    Jump(Native(0x008C466D), reinterpret_cast<void*>(&CheckSpecialMount));
+    Jump(Native(0x0095F9D9), reinterpret_cast<void*>(&RecordWarning));
+    Jump(Native(0x0096D873), reinterpret_cast<void*>(&RecordCancel));
+    Jump(Native(0x009673CF), Fallback);
+    Jump(Native(0x009693F2), Accepted);
+    for (int skill : {1065,10001065,20001065,20011065}) {
+        CheckMountedUse(1932037, skill, true, patched ? MountedResult::Dismount : MountedResult::Warning);
+        CheckMountedUse(1932037, skill, false, patched ? MountedResult::Inactive : MountedResult::Warning);
+        CheckMountedUse(0, skill, false, MountedResult::ContinueCast);
+        CheckMountedUse(1902000, skill, true, MountedResult::Warning);
+        CheckMountedUse(1932044, skill, true, MountedResult::Warning);
+    }
+    for (int skill : {1064,1066,1089,30001065})
+        CheckMountedUse(1932037, skill, true, MountedResult::Warning);
+    CheckMountedUse(1932001, 1013, true, MountedResult::Dismount);
 }
 
 void GateTests() {
@@ -163,7 +217,9 @@ int main(int argc, char** argv) {
     Bytes(0x0096D8F0, "\x83\xbf\xac\x31\x00\x00\x00", 7);
     Bytes(0x00969FB4, "\x8d\x45\xec\x50\x8b\xce", 6);
     Bytes(0x00936B45, "\x39\x5d\xf0\x0f\x84\x16\x01\x00\x00", 9);
+    MountedUseTests(false);
     InstallTests(image);
+    MountedUseTests(true);
     GateTests();
     std::puts("PASS: disk signatures, fail-closed installation, RX restore, job mapping, x86 gates and non-OS4 replay");
 #endif

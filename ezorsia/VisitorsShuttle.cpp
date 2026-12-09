@@ -11,6 +11,7 @@ constexpr DWORD Native(DWORD address) { return address; }
 #endif
 const DWORD vehicleResume = Native(0x008C468B), vehicleAccepted = Native(0x008C46A2);
 const DWORD effectResume = Native(0x0093690A), effectTail = Native(0x00936B37);
+const DWORD mountedTypeResume = Native(0x00967189), specialMountDismount = Native(0x0096737D);
 const DWORD restrictionResume = Native(0x00969E71), restrictionCheck = Native(0x00969FB4);
 const DWORD startResume = Native(0x0096A2F8), startCount = Native(0x0096A316);
 const DWORD cancelResume = Native(0x0096D8CE), cancelCount = Native(0x0096D8F0);
@@ -65,6 +66,26 @@ __declspec(naked) void EffectGate() {
         mov ebx, eax
         mov eax, [ebp+8]
         jmp dword ptr [effectResume]
+    }
+}
+
+// The mounted-skill switch runs before normal skill dispatch. Reuse its native
+// special-mount check and cancel call, which takes the original skill ID in ESI.
+__declspec(naked) void MountedSkillGate() {
+    __asm {
+        cmp dword ptr [edi+544h], 1932037
+        jne original
+        pushad
+        push esi
+        call VisitorsShuttle::IsOs4Skill
+        add esp, 4
+        test al, al
+        popad
+        jz original
+        jmp dword ptr [specialMountDismount]
+    original:
+        cmp eax, 193
+        jmp dword ptr [mountedTypeResume]
     }
 }
 
@@ -138,6 +159,7 @@ struct Patch {
 Patch patches[] = {
     {Native(0x008C4686), "\x3d\xe1\x7a\x1d\x00", 5, VehicleGate, 0},
     {Native(0x00936905), "\x8b\xd8\x8b\x45\x08", 5, EffectGate, 0},
+    {Native(0x00967184), "\x3d\xc1\x00\x00\x00", 5, MountedSkillGate, 0},
     {Native(0x00969E6C), "\x3d\x8e\xaa\x4f\x00", 5, RestrictionGate, 0},
     {Native(0x0096A2F3), "\x3d\xec\x03\x00\x00", 5, StartGate, 0},
     {Native(0x0096D8C8), "\x81\xfb\xec\x03\x00\x00", 6, CancelGate, 0}
@@ -221,6 +243,7 @@ bool VisitorsShuttle::Install(HMODULE module) {
     const bool restored = RestoreProtection(acquired);
     installed = flushed;
     ClientLog::Append(ClientLog::Component::Lifecycle,
-        "event=visitors_shuttle_install version=1 success=%d patches=5 protectionRestored=%d", installed, restored);
+        "event=visitors_shuttle_install version=2 success=%d patches=%zu protectionRestored=%d",
+        installed, _countof(patches), restored);
     return installed;
 }
