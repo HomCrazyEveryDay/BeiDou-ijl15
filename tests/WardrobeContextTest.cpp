@@ -1,5 +1,5 @@
 // Exercise the actual production scopes without loading or executing BeiDou.exe.
-// Only the two singleton data slots are mapped in this test process. Native game
+// Only singleton data slots are mapped in this test process. Native game
 // function addresses are never called; unused hook/graphics/log APIs are stubs.
 #include "WardrobePreviewUnderTest.h"
 #include <cassert>
@@ -13,6 +13,33 @@ static bool previewVisible=true;
 void WardrobeClip::SetVisible(bool value){previewVisible=value;}
 static unsigned retireCalls=0;
 unsigned WardrobeClip::RetireTree(){assert(!p.visible&&!previewVisible);++retireCalls;return 3;}
+
+static bool heldKeys[256]{};
+short TestPhysicalKey(int key){return heldKeys[key] ? SHORT(0x8000) : 0;}
+
+static void HeldMovementAcrossFieldChange(){
+    for (int direction : {VK_LEFT, VK_RIGHT}) {
+        heldKeys[direction] = heldKeys[VK_UP] = true;
+        WardrobeInput::Unlock(); // Field teardown closes even an unopened wardrobe.
+        assert(!WardrobeInput::ConsumeAfterClose(direction, 0));
+        assert(!WardrobeInput::ConsumeAfterClose(VK_UP, 0));
+        heldKeys[direction] = heldKeys[VK_UP] = false;
+    }
+
+    WardrobeInput::Lock();
+    heldKeys[VK_LEFT] = true;
+    WardrobeInput::Unlock(); // A key held when actually closing stays suppressed.
+    heldKeys[VK_RIGHT] = true;
+    WardrobeInput::Unlock();
+    assert(WardrobeInput::ConsumeAfterClose(VK_LEFT, 0));
+    assert(!WardrobeInput::ConsumeAfterClose(VK_RIGHT, 0));
+    heldKeys[VK_LEFT] = false;
+    WardrobeInput::UpdateFocus();
+    heldKeys[VK_LEFT] = true;
+    assert(!WardrobeInput::ConsumeAfterClose(VK_LEFT, 0));
+    heldKeys[VK_LEFT] = heldKeys[VK_RIGHT] = false;
+    puts("PASS: held portal movement and real wardrobe close/release");
+}
 
 static int releases=0,lookUpdates=0;
 static void __fastcall ReleasePreviewSpace(void* ref,void*,int value){
@@ -126,6 +153,7 @@ static void NativeInterpolation(){
 int main(){
     auto region=VirtualAlloc(reinterpret_cast<void*>(0x30be0000),0x10000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
     assert(region==reinterpret_cast<void*>(0x30be0000));
+    HeldMovementAcrossFieldChange();
     p.thread=GetCurrentThreadId();p.space[1]=0x3000;p.user[1]=0x4000;
     SpaceGlobal()=reinterpret_cast<void*>(0x1000);UserGlobal()=reinterpret_cast<void*>(0x2000);
     NativeCall(&NestedFieldCallback);

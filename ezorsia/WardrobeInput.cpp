@@ -97,7 +97,13 @@ void WardrobeInput::Lock(){
     }
     locked.store(true,std::memory_order_relaxed);
 }
-void WardrobeInput::Unlock(){HoldCurrent();previewEnabled=false;locked.store(false,std::memory_order_relaxed);}
+void WardrobeInput::Unlock(){
+    // Field teardown also calls Unlock when the wardrobe was never opened.
+    if (!Locked()) return;
+    HoldCurrent();
+    previewEnabled = false;
+    locked.store(false, std::memory_order_relaxed);
+}
 bool WardrobeInput::Locked(){return locked.load(std::memory_order_relaxed);}
 bool WardrobeInput::IsForeground(){return foreground;}
 void WardrobeInput::PreviewEnabled(bool enabled){if(previewEnabled!=enabled)HoldCurrent();previewEnabled=enabled;if(!enabled)directionX=directionY=0;}
