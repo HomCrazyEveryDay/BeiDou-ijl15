@@ -262,9 +262,10 @@ void Tick(void* field, unsigned now) {
     }
 }
 void __fastcall UpdateHook(void* field, void*) {
-    Tick(field,clockNow());
+    const unsigned fieldTime=clockNow();
+    Tick(field,fieldTime);
     nativeUpdate(field);
-    WorldEnvironment::Update();
+    WorldEnvironment::Update(fieldTime);
     DailyAdventure::Update();
 }
 void __fastcall ClearHook(void* field, void*) {

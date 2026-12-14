@@ -258,9 +258,12 @@ int Run(int argc,char** argv) {
     for(auto& entry:feet) {auto* f=entry.second.data;original[entry.first]={Field<int>(f,0x0C),Field<int>(f,0x10),Field<int>(f,0x14),Field<int>(f,0x18)};}
     // Ten-minute full run: real WZ vectors and native standing projection.
     // Standing offsets and velocity stay intact; translation is not teleport.
+    static unsigned weatherTime=0;
+    WorldEnvironment::Hooks().update=[](unsigned fieldTime){weatherTime=fieldTime;};
     for(unsigned time=1000;time<=601000;time+=30) {
         Field<unsigned>(app,0x18)=time;
         UpdateHook(field,nullptr);Require(state.ready,"graphics movement continues through native update entry and clock");
+        Require(weatherTime==time,"weather receives the current native field time");
         for(auto& p:state.platforms) {
             Require(Int(p.layer,0x20)==p.motion.x-Int(platformCanvas,0x6C) &&
                 Int(p.layer,0x28)==p.motion.y-Int(platformCanvas,0x74),"native rendered image follows motion with original canvas offset");

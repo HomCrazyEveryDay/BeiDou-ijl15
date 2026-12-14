@@ -36,7 +36,20 @@ std::vector<unsigned char> ClearPacket(int sequence,int map=100000000) {
 }
 std::vector<std::vector<unsigned char>> sentPackets;
 void __fastcall FakeSend(void*,void*,OutPacket* p){sentPackets.emplace_back(p->data,p->data+p->size);}
-void Frame(){lastFrame=0;OnUpdate();}
+void Frame(){
+    auto gr=*reinterpret_cast<void**>(Native(0x00BF14EC));
+    int fieldTime=Int(gr,0x14);
+    Check(Method<HRESULT(__stdcall*)(void*,int)>(gr,0x18)(gr,fieldTime));
+    lastFrame=0;
+    WorldEnvironment::Update(fieldTime);
+}
+using GetRenderTime=HRESULT(__stdcall*)(void*,LONG*);
+GetRenderTime originalRenderTime=nullptr;
+unsigned renderTimeReads=0;
+HRESULT __stdcall CountRenderTime(void* self,LONG* out) {
+    ++renderTimeReads;
+    return originalRenderTime(self,out);
+}
 void* rebuiltScene=nullptr;
 void __fastcall FakeSceneRestore(void*,void*) {
     check(capturing==0,"scene rebuild capture scope");
@@ -322,13 +335,33 @@ int main(int argc,char** argv) {
         puts("PASS native effect pixels, UI exclusion, generation reuse, resized frames and expiry");
     }
     auto pixels=sample();check((pixels[305*800+405]&0xffffff)==(color&0xffffff),"actual Gr2D night pixels");check((pixels[305*800+505]&0xffffff)==0xffffff,"actual UI pixels unchanged");
-    auto rain=WorldPacket(100000000,1);WorldEnvironment::HandlePacket(rain.data(),rain.size());lastFrame=0;OnUpdate();
+    // Only the game loop may consume the renderer's elapsed time. Exercise
+    // both the first particle setup and subsequent updates after a sky change.
+    auto grTable=*reinterpret_cast<void***>(gr);
+    originalRenderTime=reinterpret_cast<GetRenderTime>(grTable[0x14/4]);
+    replace(&grTable[0x14/4],reinterpret_cast<void*>(CountRenderTime));
+    for(int sky:{0,2,1}) {
+        auto weather=WorldPacket(100000000,sky);
+        WorldEnvironment::HandlePacket(weather.data(),weather.size());
+        for(int i=0;i<3;++i) {
+            int fieldTime=Int(gr,0x14);
+            Check(Method<HRESULT(__stdcall*)(void*,int)>(gr,0x18)(gr,fieldTime));
+            renderTimeReads=0;
+            lastFrame=0;
+            WorldEnvironment::Update(fieldTime);
+            check(particles.empty()==(sky==0),"expected weather layers are active");
+            check(renderTimeReads==0,"weather must not consume the next render time");
+        }
+    }
+    replace(&grTable[0x14/4],reinterpret_cast<void*>(originalRenderTime));
+    puts("PASS clear, snow and rain leave the renderer clock to the game loop");
+    auto rain=WorldPacket(100000000,1);WorldEnvironment::HandlePacket(rain.data(),rain.size());Frame();
     auto expectedRainCount=WeatherParticles::Count(1,{-400,-300,400,229});
     check(particles.size()==expectedRainCount,"rain density follows visible scene area");
     #include "WeatherSceneChecks.h"
-    auto indoor=WorldPacket(100000000,1,false);WorldEnvironment::HandlePacket(indoor.data(),indoor.size());for(int i=0;i<30;++i){lastFrame=0;OnUpdate();}
+    auto indoor=WorldPacket(100000000,1,false);WorldEnvironment::HandlePacket(indoor.data(),indoor.size());for(int i=0;i<30;++i)Frame();
     check(particles.empty()&&unsigned(Int(scene.p,0xdc))==0xffffffff,"interiors suppress weather and restore scenery");
-    auto grTable=*reinterpret_cast<void***>(gr);originalGraphicsCreate=reinterpret_cast<GraphicsCreate>(grTable[0x64/4]);replace(&grTable[0x64/4],reinterpret_cast<void*>(FaultCreate));
+    originalGraphicsCreate=reinterpret_cast<GraphicsCreate>(grTable[0x64/4]);replace(&grTable[0x64/4],reinterpret_cast<void*>(FaultCreate));
     auto canvasTable=*reinterpret_cast<void***>(canvas.p);originalCanvasCreate=reinterpret_cast<CanvasCreate>(canvasTable[0x2c/4]);replace(&canvasTable[0x2c/4],reinterpret_cast<void*>(FaultCanvas));
     auto layerTable=*reinterpret_cast<void***>(scene.p);originalGetColor=reinterpret_cast<GetColor>(layerTable[0xdc/4]);replace(&layerTable[0xdc/4],reinterpret_cast<void*>(FaultColor));
     colorReads=0;for(int i=0;i<10;++i)Frame();check(colorReads==0,"stable clear daytime performs no COM scenery color reads");
@@ -338,7 +371,7 @@ int main(int argc,char** argv) {
     WorldEnvironment::HandlePacket(indoor.data(),indoor.size());for(int i=0;i<30;++i)Frame();
     check(unsigned(Int(scene.p,0xdc))==0x80123456,"dawn restores changed native layer color and alpha");
     auto danger=WarningPacket(1);
-    WorldEnvironment::HandlePacket(danger.data(),danger.size());lastFrame=0;OnUpdate();check(markers.size()==1,"ambush marker created indoors too");
+    WorldEnvironment::HandlePacket(danger.data(),danger.size());Frame();check(markers.size()==1,"ambush marker created indoors too");
     check(sentPackets.size()==1&&sentPackets.back().size()==12&&sentPackets.back()[0]==8&&sentPackets.back()[1]==16&&sentPackets.back()[2]==1
         &&EnvironmentModel::I32(sentPackets.back().data()+3)==100000000&&EnvironmentModel::I32(sentPackets.back().data()+7)==1&&sentPackets.back()[11]==1,"full marker creation sends exact visible receipt");
     pixels=sample();unsigned red=pixels[300*800+400]&0xffffff;check(((red>>16)&255)>(red&255),"actual ambush warning pixels");

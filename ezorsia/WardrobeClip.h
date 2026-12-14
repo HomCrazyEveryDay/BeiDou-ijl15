@@ -28,8 +28,6 @@ struct DeviceState {
     }
 };
 bool Install(void* graphics);
-bool InstallFrameCounter(void* graphics);
-unsigned CompletedFrames();
 void Uninstall();
 void SetRoot(void* layer,int left,int top,int width,int height);
 void SetVisible(bool visible);

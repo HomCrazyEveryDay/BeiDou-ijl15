@@ -6,8 +6,6 @@
 #include "WeatherScene.h"
 #include "WeatherGround.h"
 #include "ClientLog.h"
-#include "WardrobeClip.h"
-#include <chrono>
 #include <array>
 #include <mutex>
 #include <cmath>
@@ -380,7 +378,7 @@ void ParticleFailure(DWORD now,const char* stage,HRESULT result) {
         "event=world_environment failure=particles map=%d stage=%s hr=%08lX",mapId,stage,result);
     particles.clear();weatherEffects.clear();ReturnWeatherArt();particleSky=-1;particleTick=0;particleRetry.Fail(now);
 }
-void RenderParticles(const World& state,DWORD now) {
+void RenderParticles(const World& state,DWORD now,unsigned fieldTime) {
     int sky=state.enabled&&state.outdoor?state.sky:0;
     if(sky!=requestedSky){requestedSky=sky;particleRetry={};}
     if(!particleRetry.Due(now))return;
@@ -414,9 +412,9 @@ void RenderParticles(const World& state,DWORD now) {
     }
     previousCameraX=view.cameraX;previousCameraY=view.cameraY;particleTick=now;particleSky=sky;
     stage="layers";
-    // Real v83 Gr2D test verifies RelMove(x,y,deadline,Missing) interpolates.
-    // Clip the entire swept rectangle, including the next 50 ms of movement.
-    int deadline=Int(graphics,0x14)+50;
+    // Gr2D::get_nextRenderTime consumes elapsed time reserved for the game loop.
+    // Schedule the same 50 ms of clipped motion on the field's current tick.
+    const int deadline=static_cast<int>(fieldTime+50u);
     stage="motion";
     unsigned visible=RenderWeatherSprites(particles,weatherSimulation.particles,view,deadline,false);
     visible+=RenderWeatherSprites(weatherEffects,weatherSimulation.effects,view,deadline,true);
@@ -484,30 +482,13 @@ void OnLeave(void* field) {
     if(field!=currentField)return;
     Clear();std::lock_guard<std::mutex> lock(mutex);currentField=nullptr;mapId=0;
 }
-struct WeatherFrameSample {
-    bool enabled=false;
-    int sky=-1;
-    DWORD started=0;
-    unsigned firstFrame=0, updates=0, reports=0;
-    double totalWeatherMs=0, maxWeatherMs=0;
-};
-WeatherFrameSample frameSample;
-
 void OnLoaded() {
     if(!ready)return;
-    frameSample={};
-    if((mapId==551030100 || mapId==551030200)
-        && GetFileAttributesW(L"logs\\weather-movement.enabled")!=INVALID_FILE_ATTRIBUTES) {
-        auto graphics=*reinterpret_cast<void**>(Native(0x00bf14ec));
-        frameSample.enabled=WardrobeClip::InstallFrameCounter(graphics);
-        ClientLog::Append(ClientLog::Component::Lifecycle,
-            "event=weather_frame_capture map=%d enabled=%d",mapId,int(frameSample.enabled));
-    }
     ApplyKnownLighting(); // Before the first frame/fade-in, not the next Update.
     unsigned char bytes[]={0x07,0x10,2,0x45,0x57};bool sent=Send(bytes,sizeof(bytes));
     ClientLog::Append(ClientLog::Component::Lifecycle,"event=world_environment ready_sent=%d map=%d",sent?1:0,mapId);
 }
-void OnUpdate() {
+void OnUpdate(unsigned fieldTime) {
     DWORD now=GetTickCount();if(now-lastFrame<30)return;lastFrame=now;
     World state;Warning alert;DWORD stamp,alertStamp;unsigned revision;bool hasWorld;
     {std::lock_guard<std::mutex> lock(mutex);if(!currentField)return;state=world;alert=warning;stamp=worldTick;alertStamp=warningTick;revision=worldRevision;hasWorld=worldReceived;}
@@ -519,40 +500,9 @@ void OnUpdate() {
         }
         return;
     }
-    using Clock=std::chrono::steady_clock;
-    Clock::time_point before;
-    if(frameSample.enabled) {
-        before=Clock::now();
-        if(frameSample.sky!=state.sky) {
-            frameSample.sky=state.sky;
-            frameSample.started=now;
-            frameSample.firstFrame=WardrobeClip::CompletedFrames();
-            frameSample.updates=0;
-            frameSample.totalWeatherMs=frameSample.maxWeatherMs=0;
-        }
-    }
     ApplyLighting(state,stamp,now,true);
-    RenderParticles(state,now);
+    RenderParticles(state,now,fieldTime);
     RenderWarning(alert,now,alertStamp);
-    if(frameSample.enabled) {
-        double cost=std::chrono::duration<double,std::milli>(Clock::now()-before).count();
-        frameSample.totalWeatherMs+=cost;
-        frameSample.maxWeatherMs=(std::max)(frameSample.maxWeatherMs,cost);
-        ++frameSample.updates;
-        DWORD elapsed=now-frameSample.started;
-        if(elapsed>=1000) {
-            unsigned frames=WardrobeClip::CompletedFrames();
-            ClientLog::Append(ClientLog::Component::Lifecycle,
-                "event=weather_frames map=%d sky=%d elapsedMs=%lu frames=%u fps=%.1f weatherUpdates=%u weatherAvgMs=%.2f weatherMaxMs=%.2f particles=%u",
-                mapId,state.sky,elapsed,frames-frameSample.firstFrame,(frames-frameSample.firstFrame)*1000.0/elapsed,
-                frameSample.updates,frameSample.totalWeatherMs/frameSample.updates,frameSample.maxWeatherMs,unsigned(particles.size()));
-            frameSample.started=now;
-            frameSample.firstFrame=frames;
-            frameSample.updates=0;
-            frameSample.totalWeatherMs=frameSample.maxWeatherMs=0;
-            if(++frameSample.reports>=600)frameSample.enabled=false;
-        }
-    }
 }
 }
 

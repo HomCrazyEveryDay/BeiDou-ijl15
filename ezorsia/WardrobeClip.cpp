@@ -1,7 +1,6 @@
 #include "stdafx.h"
 #include "WardrobeClip.h"
 #include "Memory.h"
-#include <atomic>
 #include <cstring>
 #include <vector>
 #include <oleauto.h>
@@ -14,7 +13,6 @@ using Render=void(__fastcall*)(void*,void*,void*);
 Render render=nullptr;
 using RenderFrame=HRESULT(__stdcall*)(void*);
 RenderFrame renderFrame=nullptr;
-std::atomic<unsigned> completedFrames{0};
 using EnterLock=void(__thiscall*)(void*);
 EnterLock enterLock=nullptr;
 thread_local unsigned frameDepth=0;
@@ -24,7 +22,6 @@ HRESULT __stdcall DrawFrame(void* graphics){
     HRESULT result=E_FAIL;
     __try {result=renderFrame(graphics);}
     __finally {active.Restore();--frameDepth;}
-    if(result==S_OK && frameDepth==0)completedFrames.fetch_add(1,std::memory_order_relaxed);
     return result;
 }
 bool Owned(void* layer) {
@@ -93,11 +90,8 @@ void __fastcall DrawLayer(void* layer,void* edx,void* context) {
     render(layer,edx,context);
 }
 }
-unsigned WardrobeClip::CompletedFrames() {
-    return completedFrames.load(std::memory_order_relaxed);
-}
-bool WardrobeClip::InstallFrameCounter(void* graphics) {
-    if(hooks&1)return true;
+bool WardrobeClip::Install(void* graphics) {
+    if(hooks)return hooks==3;
     if(!graphics)return false;
     auto module=reinterpret_cast<unsigned char*>(GetModuleHandleW(L"Gr2D_DX8.dll"));if(!module)return false;
     auto dos=reinterpret_cast<IMAGE_DOS_HEADER*>(module);if(dos->e_magic!=IMAGE_DOS_SIGNATURE)return false;
@@ -116,11 +110,6 @@ bool WardrobeClip::InstallFrameCounter(void* graphics) {
     renderFrame=frame;
     if(!Memory::SetHook(true,reinterpret_cast<void**>(&renderFrame),reinterpret_cast<void*>(&DrawFrame)))return false;
     hooks=1;
-    return true;
-}
-bool WardrobeClip::Install(void* graphics) {
-    if(hooks==3)return true;
-    if(!InstallFrameCounter(graphics))return false;
     if(!Memory::SetHook(true,reinterpret_cast<void**>(&render),reinterpret_cast<void*>(&DrawLayer))){Uninstall();return false;}
     hooks=3;return true;
 }
