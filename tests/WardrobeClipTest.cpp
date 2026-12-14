@@ -86,7 +86,10 @@ int main(){
     };
     int cameraX=0,cameraY=0;
     auto pixel=[&](const std::vector<unsigned>& image,int x,int y){return image[(y-cameraY+300)*800+x-cameraX+400]&0xffffff;};
+    check(WardrobeClip::InstallFrameCounter(gr),"install frame counter independently");
+    auto beforeFrames=WardrobeClip::CompletedFrames();
     auto normal=sample();check(pixel(normal,225,225)==0xff,"unclipped grandchild");
+    check(WardrobeClip::CompletedFrames()-beforeFrames==3,"three successful renderer frames counted");
     check(WardrobeClip::Install(gr),"install actual production clipping module");WardrobeClip::SetRoot(root,0,0,100,100);
     auto clipped=sample();check(!WardrobeClip::Failed(),"clip runtime state");
     check(pixel(clipped,125,125)==0xffff,"root pixels preserved");check(pixel(clipped,175,175)==0xff0000,"child inside preserved");
