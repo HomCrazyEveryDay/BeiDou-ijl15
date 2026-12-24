@@ -45,6 +45,15 @@ void Jump(DWORD address,void* target){
 std::vector<std::vector<BYTE>> sentPackets;
 int invalidations=0,updates=0,destroys=0,creates=0,clicks=0,soundReleases=0,tabCanvasReads=0;
 void* expectedTab=nullptr;
+int originalDraws=0,originalInputs=0;
+void __fastcall NativeTabDraw(void* self,void*,int x,int y,const RECT*){
+    Require(self==expectedTab && x==5 && y==95,"native tab origin remains unchanged");
+    ++originalDraws;
+}
+void __fastcall NativeTabMouse(void* self,void*,unsigned,unsigned,int,int){
+    Require(self==static_cast<BYTE*>(expectedTab)+4,"native control owns its original clicks");
+    ++originalInputs;
+}
 void* __cdecl SoundPool(){return reinterpret_cast<void*>(43);}
 DWORD* __fastcall SoundName(void* pool,void*,DWORD* out,int id){
     Require(pool==reinterpret_cast<void*>(43) && id==0x4cf,"same sound ID as native CCtrlTab");
@@ -91,9 +100,76 @@ std::vector<BYTE> Reply(const Snapshot& s){
 void Receive(const Snapshot& s){
     auto bytes=Reply(s);Require(MonthlyShop::HandlePacket(bytes.data(),static_cast<unsigned short>(bytes.size())),"server reply accepted");
 }
+void ReceiveBuyback(int token,int rows=0){
+    using MonthlyShopModel::Put;
+    std::vector<BYTE> data(4,0);
+    Put(data,0x1018,2);Put(data,2,1);Put(data,token,4);Put(data,rows,2);Put(data,0,2);
+    for(int i=0;i<rows;++i){Put(data,2049115,4);Put(data,64,2);Put(data,64,4);Put(data,0,2);}
+    Require(MonthlyShop::HandlePacket(data.data(),static_cast<unsigned short>(data.size())),"buyback metadata consumed");
+}
 void ReplaceWindow(void* window){
     MonthlyShop::BeforeNativePacket(0x131);
     *reinterpret_cast<void**>(0x30BE7910)=window;NpcCreate(window,nullptr,nullptr);
+}
+std::vector<BYTE> EarringPart(int token,int first){
+    using MonthlyShopModel::Put;
+    std::vector<BYTE> data(4,0);
+    Put(data,0x1018,2);Put(data,2,1);Put(data,token,4);Put(data,2,2);Put(data,first,2);
+    Put(data,1032030,4);Put(data,1,2);Put(data,first?0:200000,4);Put(data,80,2);
+    std::vector<BYTE> slot;
+    Put(slot,1,1);Put(slot,1032030,4);slot.resize(80);
+    slot[14]=first?5:0;slot[15]=first?0:7;slot[28]=first?1:19;
+    slot[34]=first?80:98;slot[56]=first?0:2;
+    data.insert(data.end(),slot.begin(),slot.end());
+    return data;
+}
+void __fastcall EquipDecode(void* slot,void*,void* packet){
+    Require(Field(packet,4)==2 && Field(packet,12)==80 && Field(packet,20)==1,"native equip decoder packet ABI");
+    const auto data=static_cast<BYTE*>(Pointer(packet,8));
+    std::memcpy(static_cast<BYTE*>(slot)+4,data,80);
+    Field(packet,20)=80;
+}
+void EarringPreview(BYTE* window){
+    const BYTE tooltip[]={0x8b,0x44,0xc1,0x40};
+    Require(!std::memcmp(reinterpret_cast<void*>(0x30754307),tooltip,4) &&
+            !std::memcmp(reinterpret_cast<void*>(0x3075436c),tooltip,4),"both native tooltip paths read the same shop row");
+    auto one=EarringPart(201,0),two=EarringPart(201,1),stale=EarringPart(202,1);
+    NpcBuyback::Page page;
+    Require(NpcBuyback::Decode(one.data()+6,one.size()-6,page) && !page.enabled,"partial page is not usable");
+    Require(!NpcBuyback::Decode(stale.data()+6,stale.size()-6,page),"do not mix view tokens");
+    Require(!NpcBuyback::Decode(one.data()+6,one.size()-7,page),"reject truncated equipment");
+    auto bad=one;bad[bad.size()-80+46]=1;
+    Require(!NpcBuyback::Decode(bad.data()+6,bad.size()-6,page),"reject inconsistent owner length");
+    bad=one;bad[bad.size()-80+1]^=1;
+    Require(!NpcBuyback::Decode(bad.data()+6,bad.size()-6,page),"reject equipment for a different ID");
+    for(auto part:{one,two})Require(MonthlyShop::HandlePacket(part.data(),static_cast<unsigned short>(part.size())),"equipment part consumed");
+    ReplaceWindow(window);
+    BYTE storage[4+2*0x48]{},slots[2][84]{};
+    Field(storage,0)=2;
+    *reinterpret_cast<void**>(window+0xc4)=storage+4;
+    for(int i=0;i<2;++i){
+        auto row=storage+4+i*0x48;
+        Field(row,0)=1032030;Field(row,0x18)=i?1:200000;
+        *reinterpret_cast<void**>(row+0x40)=slots[i];Field(slots[i],0)=0x30AF310C;
+    }
+    *reinterpret_cast<void**>(0x30AF310C+0x70)=reinterpret_cast<void*>(EquipDecode);
+    MonthlyShop::AfterShopOpen();
+    Require(!std::memcmp(slots[0]+4,one.data()+one.size()-80,80),"first earring preserves +7, 19 attack, 98 magic defense, 0 slots and 2 hammers");
+    Require(!std::memcmp(slots[1]+4,two.data()+two.size()-80,80),"same-ID plain earring is independent");
+    Require(Field(storage+4,0x18)==200000 && Field(storage+4+0x48,0x18)==0,"real price restored including zero");
+    *reinterpret_cast<void**>(window+0xc4)=nullptr;
+}
+void ShopReply(void* window,BYTE result){
+    BYTE packet[]={0,0,0,0,0x32,0x01,result};
+    Require(!MonthlyShop::HandlePacket(packet,sizeof(packet)),"let the original shop handle its own reply");
+    MonthlyShop::BeforeNativePacket(0x132);
+    // The 083 handler checks the pending flag before decoding even a failure result.
+    const BYTE check[]={0x39,0xbe,0xfc,0,0,0,0x75,0x20,0xb8,3,0,0,0x21};
+    const BYTE clear[]={0x89,0xbe,0xfc,0,0,0};
+    Require(!std::memcmp(reinterpret_cast<void*>(0x30756DFC),check,sizeof(check)) &&
+            !std::memcmp(reinterpret_cast<void*>(0x30756E29),clear,sizeof(clear)),"supported native shop result guard");
+    Require(Field(window,0xfc)==1,"missing pending transaction would throw 0x21000003 on the native reply");
+    Field(window,0xfc)=0; // Native handler clears it, not the packet observer.
 }
 void CheckSelect(int channel,int month,int token){
     auto& bytes=sentPackets.back();Require(bytes.size()==14,"exact select packet length");
@@ -218,5 +294,66 @@ int wmain(int argc,wchar_t** argv){
         NpcDestroy(window,nullptr);npcWindow=window;
     }
     Require(clicks>0 && clicks==soundReleases && tabCanvasReads==4,"accepted clicks play/release native sound and common pages render every time");
+    Field(window,0xfc)=0;
+    ReceiveBuyback(0);ReplaceWindow(window);
+    Require(!npc.active && buyback.enabled && !buyback.showing(),"ordinary shop has original tabs plus buyback only");
+    Require(ReturnLeft()==50,"new tab follows native all tab");
+    BYTE recommended[4+0x48]{};Field(recommended,0)=1;
+    *reinterpret_cast<void**>(window+0xc8)=recommended+4;
+    Require(ReturnLeft()==100,"new tab never covers native recommended tab");
+    *reinterpret_cast<void**>(window+0xc8)=nullptr;
+    tabDraw=reinterpret_cast<TabDrawFn>(NativeTabDraw);
+    tabMouse=reinterpret_cast<MouseFn>(NativeTabMouse);
+    auto beforeBuyback=sentPackets.size();
+    TabDraw(tab,nullptr,5,95,nullptr);
+    TabMouse(tab+4,nullptr,WM_LBUTTONDOWN,0,41,9);
+    Require(originalDraws==1 && originalInputs==1 && sentPackets.size()==beforeBuyback,"ordinary pages retain the native draw and input");
+    TabMouse(tab+4,nullptr,WM_LBUTTONDOWN,0,95,22);
+    Require(sentPackets.size()==beforeBuyback,"outside tab height cannot activate buyback");
+    TabMouse(tab+4,nullptr,WM_LBUTTONDOWN,0,52,9);
+    Require(sentPackets.size()==beforeBuyback+1 && sentPackets.back()==std::vector<BYTE>({0x3d,0,4,0,0,0,0}),"open from empty space only");
+    TabMouse(tab+4,nullptr,WM_LBUTTONDBLCLK,0,52,9);
+    Require(sentPackets.size()==beforeBuyback+1 && !Field(window,0xfc),"tab switch suppresses double click without starting a purchase");
+    ReceiveBuyback(123,1);ReplaceWindow(window);
+    Require(buyback.showing() && buyback.rows[0].quantity==64 && buyback.rows[0].price==64,"server quote preserved");
+    *reinterpret_cast<void**>(window+0xc4)=rows+4;
+    Field(rows,4)=2049115;Field(window,0xf0)=0;
+    TabDraw(tab,nullptr,5,95,nullptr);
+    Require(originalDraws==1,"new page alone replaces the original tab row");
+    *reinterpret_cast<void**>(0x30BE7914)=nullptr;
+    Buy(window,nullptr);
+    Require(!changingPage && !Field(window,0xfc),"failed send leaves the shop usable");
+    *reinterpret_cast<void**>(0x30BE7914)=reinterpret_cast<void*>(42);
+    Buy(window,nullptr);Buy(window,nullptr);
+    Require(sentPackets.size()==beforeBuyback+2 && sentPackets.back()==std::vector<BYTE>({0x3d,0,6,123,0,0,0,0,0}),"exactly one redemption using view token and slot");
+    ShopReply(window,0);
+    Buy(window,nullptr);
+    Require(sentPackets.size()==beforeBuyback+2,"a click between confirmation and refresh cannot redeem the old row");
+    ReceiveBuyback(124);ReplaceWindow(window);
+    Buy(window,nullptr);
+    Require(sentPackets.size()==beforeBuyback+2,"empty view cannot buy a stale row");
+    TabMouse(tab+4,nullptr,WM_LBUTTONDOWN,0,8,8);
+    Require(!Field(window,0xfc) && sentPackets.back()==std::vector<BYTE>({0x3d,0,5,124,0,0,0}),"return restores the source shop");
+    Receive(Quote(2));ReceiveBuyback(0);ReplaceWindow(window);
+    Require(npc.active && buyback.enabled && ReturnLeft()==186,"monthly tabs coexist with final buyback cell");
+    for(auto& cell:MonthlyShopTabs::Cells(npc.data,npc.page,true))
+        Require(cell.left+cell.width<=ReturnLeft(),"monthly cells do not overlap buyback");
+    TabMouse(tab+4,nullptr,WM_LBUTTONDOWN,0,218,10);
+    Require(sentPackets.back()[2]==4,"monthly buyback tab click");
+    ReceiveBuyback(127,1);ReplaceWindow(window);
+    Require(!npc.active && buyback.showing(),"buyback from monthly shop uses mesos only");
+    for(BYTE result:{2,3,5}){
+        const auto count=sentPackets.size();
+        Buy(window,nullptr);Buy(window,nullptr);
+        Require(sentPackets.size()==count+1,"retry sends once");
+        ShopReply(window,result);
+        Require(changingPage==(result==5),"only an expired quote waits for a refresh after an error");
+    }
+    NpcDestroy(window,nullptr);
+    Require(!buyback.enabled && !changingPage,"close clears all private shop state");
+    EarringPreview(window);
+    NpcDestroy(window,nullptr);
+    std::puts("PASS buyback exact equip previews: same-ID earrings, split replies, stale and malformed records, zero price");
+    std::puts("PASS NPC buyback: native tabs, monthly tabs, exact packets, replay, empty list, return and close");
     std::puts("PASS production monthly shop hooks: interleaved metadata/window packets, common tab labels, native control canvas, rapid clicks, wider arrows, paging bounds, native click sound, timeout/retry, cash and party purchase");
 }

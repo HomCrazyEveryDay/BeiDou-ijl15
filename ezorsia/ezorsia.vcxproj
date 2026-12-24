@@ -280,6 +280,7 @@
     <ClInclude Include="WardrobePreview.h" />
     <ClInclude Include="WardrobeClip.h" />
     <ClInclude Include="MonthlyShop.h" />
+    <ClInclude Include="NpcBuyback.h" />
     <ClInclude Include="MonthlyShopModel.h" />
     <ClInclude Include="MonthlyShopText.h" />
     <ClInclude Include="MonthlyShopTabs.h" />

@@ -110,13 +110,16 @@ void VerifyTabs(Factory factory,HMODULE module,const wchar_t* preview){
     Check(Method<HRESULT(__stdcall*)(void*,int,int,VARIANT,VARIANT)>(target.p,0x2c)(target.p,463,339,Integer(0),Integer(2)));
     MonthlyShopTabCanvas::Copy(target.p,load(L"UI/UIWindow.img/Shop/backgrnd"),0,0);
     for(int month=7;month>=1;--month)snapshot.months.insert(snapshot.months.end()-1,{202600+month,20,std::to_string(month)+"月"});
-    snapshot.month=All;cells=Cells(snapshot,0);
+    snapshot.month=All;cells=Cells(snapshot,0,true);
     for(const auto& cell:cells){
         auto label=cell.id==All?L"全部":cell.id==Previous?L"<":cell.id==Next?L">":cell.id==202610?L"26年10月":L"26年9月";
         auto tab=MonthlyShopTabCanvas::Create(factory,load,label,cell.width,cell.id==snapshot.month);
         Require(Int(tab.p,0x40)==cell.width && Int(tab.p,0x48)==21,"native tab sprite bounds");
         MonthlyShopTabCanvas::Copy(target.p,tab.p,Left+cell.left,Top);
     }
+    auto buyback=MonthlyShopTabCanvas::Create(factory,load,L"回购",ReturnWidth,false);
+    Require(Int(buyback.p,0x40)==ReturnWidth,"buyback uses the free end of the left control");
+    MonthlyShopTabCanvas::Copy(target.p,buyback.p,Left+Width-ReturnWidth,Top);
     auto source=load(L"UI/UIWindow.img/Shop/backgrnd");
     for(auto p:{POINT{142,15},POINT{142,35},POINT{240,98},POINT{14,125}})
         Require(Pixel(target.p,p.x,p.y,463,339)==Pixel(source,p.x,p.y,463,339),"tabs leave header buttons, sell panel and item rows intact");

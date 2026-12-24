@@ -792,7 +792,9 @@ static void ProcessPacketBody(void* pThis, void* edx, CInPacket* packet) {
     if (packet && SetItemBonus::HandlePacket(reinterpret_cast<const unsigned char*>(packet->Data), packet->DataLen)) return;
     if (packet && EquipmentCritical::HandlePacket(reinterpret_cast<const unsigned char*>(packet->Data), packet->DataLen)) return;
     if (packet && MonthlyShop::HandlePacket(reinterpret_cast<const unsigned char*>(packet->Data), packet->DataLen)) return;
-    if (packet && packet->DataLen >= 6) MonthlyShop::BeforeNativePacket(ReadUInt16LE(reinterpret_cast<const unsigned char*>(packet->Data) + 4));
+    const unsigned short shopOpcode = packet && packet->DataLen >= 6
+        ? ReadUInt16LE(reinterpret_cast<const unsigned char*>(packet->Data) + 4) : 0;
+    if (shopOpcode) MonthlyShop::BeforeNativePacket(shopOpcode);
     if (packet && HiredMerchantClock::HandlePacket(
         reinterpret_cast<const unsigned char*>(packet->Data), packet->DataLen)) return;
     if (packet && SkillPointSync::HandlePacket(
@@ -842,6 +844,7 @@ static void ProcessPacketBody(void* pThis, void* edx, CInPacket* packet) {
         FlushQueuedMobDamageBeforeRemoval(packet);
         if(packet) EvanMountDiagnostics::Log("native_enter", reinterpret_cast<const unsigned char*>(packet->Data),packet->DataLen);
         s_ProcessPacket(pThis, edx, packet);
+        if (shopOpcode == 0x131) MonthlyShop::AfterShopOpen();
         if (packet) EvanSpDiagnostics::Observe("native_return",
             reinterpret_cast<const unsigned char*>(packet->Data), packet->DataLen);
         if(packet) EvanMountDiagnostics::Log("native_return", reinterpret_cast<const unsigned char*>(packet->Data),packet->DataLen);

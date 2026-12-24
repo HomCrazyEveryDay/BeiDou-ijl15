@@ -1,5 +1,6 @@
 ﻿#include "stdafx.h"
 #include "MonthlyShop.h"
+#include "NpcBuyback.h"
 #include "MonthlyShopModel.h"
 #include "MonthlyShopText.h"
 #include "MonthlyShopTabs.h"
@@ -18,6 +19,9 @@ struct State {
     DWORD sent=0;
 };
 State npc,cash;
+NpcBuyback::Page buyback,nextBuyback;
+bool changingPage=false;
+DWORD pageSent=0;
 bool installed=false;
 void* npcWindow=nullptr;void* cashWindow=nullptr;
 std::mutex queueMutex;std::deque<Snapshot> queue;
@@ -49,6 +53,16 @@ bool Send(std::vector<unsigned char> bytes) {
     struct Packet {int loopback;unsigned char* data;unsigned size;int encrypted,type;} p{0,bytes.data(),static_cast<unsigned>(bytes.size()),0,0};
     static_assert(sizeof(Packet)==20 && offsetof(Packet,encrypted)==12,"083 COutPacket ABI");
     reinterpret_cast<void(__thiscall*)(void*,Packet*)>(0x0049637B)(socket,&p);return true;
+}
+bool RequestBuyback(NpcBuyback::Action action,int index=-1){
+    if(!buyback.enabled || changingPage || npc.pending || !npcWindow || Field(npcWindow,0xfc))return false;
+    if(!Send(NpcBuyback::Request(buyback,action,index)))return false;
+    // Only redemption receives a native transaction reply. The 083 handler
+    // checks +FC at 756DFC and clears it itself at 756E29.
+    if(action==NpcBuyback::Redeem)Field(npcWindow,0xfc)=1;
+    changingPage=true;
+    pageSent=GetTickCount();
+    return true;
 }
 void SelectMonth(State& state,int month){
     state.retryNeeded=false;
@@ -115,35 +129,61 @@ void* TabAsset(const std::wstring& path){
     SysFreeString(key);Check(hr);auto canvas=Query(value.v,CanvasIID());if(!canvas.p)throw E_NOINTERFACE;
     return tabAssets.emplace(path,std::move(canvas)).first->second.p;
 }
+void DrawTab(void* canvas,const std::wstring& label,bool selected,int width,int x,int y){
+    auto key=std::to_wstring(width)+L":"+std::to_wstring(selected)+L":"+label;
+    auto it=tabCache.find(key);
+    if(it==tabCache.end()){
+        if(tabCache.size()>128)tabCache.clear();
+        auto factory=reinterpret_cast<Factory>(GetProcAddress(GetModuleHandleW(L"PCOM.dll"),"PcCreateObject"));
+        it=tabCache.emplace(key,MonthlyShopTabCanvas::Create(factory,TabAsset,label,width,selected)).first;
+    }
+    Copy(canvas,it->second.p,x,y);
+}
 void DrawTabs(void* canvas,const State& state,int left,int top){
-    auto factory=reinterpret_cast<Factory>(GetProcAddress(GetModuleHandleW(L"PCOM.dll"),"PcCreateObject"));
-    for(const auto& cell:MonthlyShopTabs::Cells(state.data,state.page)){
+    for(const auto& cell:MonthlyShopTabs::Cells(state.data,state.page,buyback.enabled)){
         const bool selected=cell.id==state.data.month;
         std::wstring label=cell.id==0?L"通用物品":cell.id==MonthlyShopTabs::All?L"全部":cell.id==MonthlyShopTabs::Previous?L"<":L">";
         if(cell.id>0)for(const auto& month:state.data.months)if(month.id==cell.id){label=Unicode(month.label);break;}
-        auto key=std::to_wstring(cell.width)+L":"+std::to_wstring(selected)+L":"+label;
-        auto it=tabCache.find(key);
-        if(it==tabCache.end()){
-            if(tabCache.size()>128)tabCache.clear();
-            it=tabCache.emplace(key,MonthlyShopTabCanvas::Create(factory,TabAsset,label,cell.width,selected)).first;
-        }
-        Copy(canvas,it->second.p,left+cell.left,top);
+        DrawTab(canvas,label,selected,cell.width,left+cell.left,top);
     }
 }
+// CShopDlg creates one 50px tab at 7539C4 and a second at 753069
+// only when the recommended array (+C8) is populated. Leave both native.
+int ReturnLeft(){
+    if(buyback.showing())return 50;
+    if(npc.active)return MonthlyShopTabs::Width-MonthlyShopTabs::ReturnWidth;
+    void* recommended=Pointer(npcWindow,0xc8);
+    return recommended && Field(recommended,-4)>0 ? 100 : 50;
+}
+int ReturnWidth(){return npc.active?MonthlyShopTabs::ReturnWidth:50;}
 void DrawNpcTabs(void* tab,int left,int top){
     // Use the same control canvas as CCtrlTab during partial redraws.
     DWORD raw=0;reinterpret_cast<DWORD*(__thiscall*)(void*,DWORD*,int)>(0x004C0690)(tab,&raw,0);
-    Object owned(reinterpret_cast<void*>(raw));if(raw)DrawTabs(owned.p,npc,left,top);
+    Object owned(reinterpret_cast<void*>(raw));
+    if(!raw)return;
+    if(buyback.showing()){
+        DrawTab(owned.p,L"返回",false,50,left,top);
+    }else if(npc.active)DrawTabs(owned.p,npc,left,top);
+    if(buyback.enabled)DrawTab(owned.p,L"回购",buyback.showing(),ReturnWidth(),left+ReturnLeft(),top);
 }
 bool ManagedBuyTab(void* tab){
-    return npc.active && npcWindow && *reinterpret_cast<void**>(0x00BE7910)==npcWindow && Pointer(npcWindow,0x9c)==tab;
+    return (npc.active || buyback.enabled) && npcWindow && *reinterpret_cast<void**>(0x00BE7910)==npcWindow && Pointer(npcWindow,0x9c)==tab;
 }
 void SelectNpcTab(unsigned message,int x,int y){
     // CCtrlTab selects on mouse down. Its native HitTest already routes these
     // control-local coordinates, unlike a label painted in the title/drag area.
     // Windows replaces the second down with DBLCLK during rapid repeated clicks.
     if(message!=WM_LBUTTONDOWN && message!=WM_LBUTTONDBLCLK)return;
-    const int hit=MonthlyShopTabs::Hit(npc.data,npc.page,x,y);
+    if(changingPage || y<0 || y>=MonthlyShopTabs::Height)return;
+    if(buyback.showing()){
+        if(x>=0 && x<50 && RequestBuyback(NpcBuyback::Back))ClickSound();
+        return;
+    }
+    if(buyback.enabled && x>=ReturnLeft() && x<ReturnLeft()+ReturnWidth()){
+        if(RequestBuyback(NpcBuyback::Open))ClickSound();
+        return;
+    }
+    const int hit=MonthlyShopTabs::Hit(npc.data,npc.page,x,y,buyback.enabled);
     const int oldPage=npc.page;
     if(hit==MonthlyShopTabs::Previous)npc.page=(std::max)(0,npc.page-1);
     else if(hit==MonthlyShopTabs::Next)npc.page=(std::min)(MonthlyShopTabs::LastPage(static_cast<int>(MonthlyShopTabs::Months(npc.data).size())),npc.page+1);
@@ -172,12 +212,13 @@ void __fastcall NpcCreate(void* self,void*,void* arg){npcWindow=self;Drain(1,tru
 void __fastcall NpcUpdate(void* self,void*){
     npcUpdate(self);
     if(self==npcWindow)try{
+        if(changingPage && GetTickCount()-pageSent>10000)changingPage=false;
         const bool applied=Drain(1),expired=Expire(npc,GetTickCount());
         if(applied || expired)Invalidate(self);
     }catch(...){Fail("npc_update");}
 }
 void __fastcall NpcDestroy(void* self,void*){
-    if(self==npcWindow){npcWindow=nullptr;npc=State{};}
+    if(self==npcWindow){npcWindow=nullptr;npc=State{};buyback={};changingPage=false;}
     npcDestroy(self);
 }
 void __fastcall NpcDraw(void* self,void*,const RECT* rect){
@@ -192,11 +233,17 @@ void __fastcall NpcDraw(void* self,void*,const RECT* rect){
     }catch(...){Fail("npc_draw");}
 }
 void __fastcall TabDraw(void* self,void*,int x,int y,const RECT* rect){
-    if(ManagedBuyTab(self)){try{DrawNpcTabs(self,x,y);return;}catch(...){Fail("npc_tabs");}}
-    tabDraw(self,x,y,rect);
+    if(!ManagedBuyTab(self)){tabDraw(self,x,y,rect);return;}
+    const bool native=!npc.active && !buyback.showing();
+    if(native)tabDraw(self,x,y,rect);
+    try{DrawNpcTabs(self,x,y);}catch(...){Fail("npc_tabs");if(!native)tabDraw(self,x,y,rect);}
 }
 void __fastcall TabMouse(void* ui,void*,unsigned message,unsigned keys,int x,int y){
-    if(ManagedBuyTab(static_cast<unsigned char*>(ui)-4)){try{SelectNpcTab(message,x,y);}catch(...){Fail("npc_tab_mouse");}return;}
+    if(ManagedBuyTab(static_cast<unsigned char*>(ui)-4) &&
+       (npc.active || buyback.showing() || (x>=ReturnLeft() && x<ReturnLeft()+ReturnWidth()))){
+        try{SelectNpcTab(message,x,y);}catch(...){Fail("npc_tab_mouse");}
+        return;
+    }
     tabMouse(ui,message,keys,x,y);
 }
 
@@ -270,7 +317,17 @@ void __fastcall CashDestroy(void* self,void*){
     bases.clear();cash=State{};cashWindow=nullptr;cashDestroy(self);
 }
 void __fastcall Buy(void* self,void*){
-    if(npc.active && npc.pending)return;
+    if(changingPage || (npc.active && npc.pending))return;
+    if(buyback.showing()){
+        if(self!=npcWindow)return;
+        int index=Field(self,0xf0);
+        void* items=Pointer(self,0xc4);
+        if(!items || index<0 || index>=Field(items,-4) || index>=static_cast<int>(buyback.rows.size()))return;
+        auto item=static_cast<unsigned char*>(items)+index*0x48;
+        if(reinterpret_cast<int(__thiscall*)(void*)>(0x0042873D)(item)!=buyback.rows[index].id)return;
+        RequestBuyback(NpcBuyback::Redeem,index);
+        return;
+    }
     if(!npc.active || npc.data.channel!=3){nativeBuy(self);return;}
     if(npc.pending || Field(self,0xfc))return;
     int index=Field(self,0xf0);void* tab=Pointer(self,0x9c);bool second=tab && Field(tab,0x3c)!=0;
@@ -310,21 +367,74 @@ bool MonthlyShop::Install(){
     installed=true;return true;
 }
 bool MonthlyShop::HandlePacket(const unsigned char* data,unsigned short length){
-    if(!data || length<6 || data[4]!=0x0f || data[5]!=0x10)return false;
+    if(!data || length<6)return false;
+    if(data[4]==0x32 && data[5]==0x01 && length>=7){
+        // Success and stale entries are followed by a new shop window. Keep
+        // the old rows locked until then. Other failures allow an immediate retry.
+        if(buyback.showing() && changingPage && data[6]!=0 && data[6]!=5)changingPage=false;
+        return false;
+    }
+    if(data[5]!=0x10)return false;
+    if(data[4]==0x18){
+        std::lock_guard<std::mutex> guard(queueMutex);
+        if(installed && !NpcBuyback::Decode(data+6,length-6,nextBuyback)){
+            nextBuyback={};
+            Fail("buyback_metadata");
+        }
+        return true;
+    }
+    if(data[4]!=0x0f)return false;
     Snapshot s;if(!installed || !MonthlyShopModel::Decode(data+6,length-6,s))return true;
     std::lock_guard<std::mutex> guard(queueMutex);if(queue.size()>=8)queue.pop_front();queue.push_back(std::move(s));return true;
 }
 void MonthlyShop::BeforeNativePacket(unsigned short opcode){
     if(!installed)return;
     if(opcode==0x131){
-        bool incoming=false;{std::lock_guard<std::mutex> guard(queueMutex);for(const auto& s:queue)if(s.channel!=4)incoming=true;}
+        bool incoming=false;
+        NpcBuyback::Page page;
+        {
+            std::lock_guard<std::mutex> guard(queueMutex);
+            if(nextBuyback.enabled)page=std::move(nextBuyback);
+            nextBuyback={};
+            for(const auto& s:queue)if(s.channel!=4)incoming=true;
+        }
         const int previousPage=npc.page;
-        if(npc.active && npcWindow && *reinterpret_cast<void**>(0x00BE7910)==npcWindow){
+        if((npc.active || buyback.enabled) && npcWindow && *reinterpret_cast<void**>(0x00BE7910)==npcWindow){
             // CDialog::SetRet destroys the old shop without sending the native 'leave shop' packet.
             reinterpret_cast<void(__thiscall*)(void*,int)>(0x004244B1)(npcWindow,0);
         }
         npcWindow=nullptr;if(!incoming)npc=State{};else npc.page=previousPage;
-    } else if(opcode==0x7d || opcode==0x7f){npc=State{};npcWindow=nullptr;}
+        buyback=std::move(page);
+        changingPage=false;
+    } else if(opcode==0x7d || opcode==0x7f){
+        npc=State{};npcWindow=nullptr;buyback={};changingPage=false;
+        std::lock_guard<std::mutex> guard(queueMutex);
+        nextBuyback={};
+    }
+}
+void MonthlyShop::AfterShopOpen(){
+    if(!installed || !buyback.showing() || !npcWindow || buyback.rows.empty()
+       || *reinterpret_cast<void**>(0x00BE7910)!=npcWindow)return;
+    // 752A9B creates a distinct item for each shop row. Both regular and
+    // comparison tooltips borrow that row's ZRef (+40) at 75436C / 754307.
+    // Only touch the buy list after 7529AD finishes creating all of its rows.
+    auto items=static_cast<BYTE*>(Pointer(npcWindow,0xc4));
+    if(!items || Field(items,-4)!=static_cast<int>(buyback.rows.size())){Fail("buyback_row_count");return;}
+    for(size_t i=0;i<buyback.rows.size();++i)try{
+        auto item=items+i*0x48;
+        const auto& row=buyback.rows[i];
+        if(reinterpret_cast<int(__thiscall*)(void*)>(0x0042873D)(item)!=row.id){Fail("buyback_row_id");continue;}
+        Field(item,0x18)=row.price;
+        if(row.equip.empty())continue;
+        void* slot=Pointer(item,0x40);
+        if(!slot || *reinterpret_cast<DWORD*>(slot)!=0x00AF310C){Fail("buyback_equip_type");continue;}
+        // Same v83 inventory record as WardrobeWnd. Skip the item-type byte.
+        struct Packet {int loopback,state;const BYTE* data;unsigned short length,sequence;unsigned unknown,offset;};
+        static_assert(offsetof(Packet,offset)==0x14,"native item packet offset");
+        Packet packet{0,2,row.equip.data(),static_cast<unsigned short>(row.equip.size()),0,0,1};
+        Method<void(__thiscall*)(void*,Packet*)>(slot,0x70)(slot,&packet);
+        if(packet.offset!=row.equip.size())Fail("buyback_equip_length");
+    }catch(...){Fail("buyback_equip_decode");}
 }
 bool MonthlyShop::DrawPointCurrency(void* canvas,int x,int y){
     if(!installed || !npc.active || npc.data.channel!=3)return false;
