@@ -19,8 +19,10 @@ constexpr DWORD Native(DWORD address) { return address + 0x10000000; }
 #else
 constexpr DWORD Native(DWORD address) { return address; }
 #endif
-const int supportedSets[] = {5, 6};
-bool Supported(int id) { return id == 5 || id == 6; }
+const int supportedSets[] = {5, 6, 61};
+bool Supported(int id) {
+    return std::find(std::begin(supportedSets), std::end(supportedSets), id) != std::end(supportedSets);
+}
 constexpr int panelWidth = 236;
 constexpr int lineHeight = 16;
 constexpr unsigned titleColor = 0xff7fff00;

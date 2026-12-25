@@ -329,6 +329,44 @@ void InstallTests(HMODULE image) {
     TestSupport::Jump(Native(0x004062DF), reinterpret_cast<void*>(FreeString));
     std::puts("PASS: original bytes, per-byte fail-closed preflight, seven protection fault rollbacks, RX restore, trampoline bytes and ret 48/18 ABIs");
 }
+void HopeTreeTests(void* font) {
+    const std::wstring prefix = L"\u5e0c\u671b\u4e4b\u6811\u4e4b\u4f20\u8bf4";
+    const auto set = LoadDefinition(61);
+    Require(Valid(set) && set.name == prefix + L"\u5957\u88c5" && set.members.size() == 4,
+        "native PCOM reads Hope Tree title and four accessories");
+    Require(set.effects.size() == 1 && set.effects.front().threshold == 3
+        && set.effects.front().values == std::array<int,11>{100,100,0,0,10,10,0,12,12,12,12},
+        "Hope Tree has only the three-piece bonus");
+    for (int id : {1032129,1112688,1122185,1132135})
+        Require(IsMember(set, id) && EnabledItem(id), "Hope Tree resource membership and info/setItemID");
+    for (const auto& member : set.members) {
+        Require(Category(member.item) == member.category, "Hope Tree category");
+        Require(std::wstring(Folder(member.category)) == (member.category == 12 ? L"Ring" : L"Accessory"), "Hope Tree folder");
+    }
+    auto invalid = set;
+    invalid.effects.push_back({5,{}});
+    Require(!Valid(invalid), "unavailable shoulder threshold rejected");
+    Object title;
+    CreateTitleFont(title);
+    for (int count : {2,3,4}) {
+        const auto state = Count(set, std::vector<int>(count, 1112688));
+        const auto layout = Compose(set, state, Label);
+        Require(state.count == count && layout.lines.size() == 11 && layout.height == 215, "Hope Tree copies and layout");
+        Require(layout.lines[0].centered && layout.lines[0].left == set.name && layout.lines[2].color == activeColor
+            && layout.lines[1].color == inactiveColor, "full title and only ring highlighted");
+        for (int i = 6; i <= 10; ++i)
+            Require(layout.lines[i].color == (count >= 3 ? activeColor : inactiveColor), "Hope Tree threshold colors");
+        Require(layout.lines[6].left.find(L"+100") != std::wstring::npos && layout.lines[7].left.find(L"+100") != std::wstring::npos
+            && layout.lines[8].left.find(L"+10") != std::wstring::npos && layout.lines[9].left.find(L"+10") != std::wstring::npos
+            && layout.lines[10].left == L"\u5168\u5c5e\u6027 : +12", "Hope Tree defense, attacks, and all stats");
+        for (const auto& line : layout.lines) {
+            void* face = line.color == titleColor ? title.value : font;
+            Require(Width(face, line.left) + (line.right.empty() ? 20 : Width(face, line.right) + 30) <= layout.width,
+                "Hope Tree Chinese labels fit the original panel");
+        }
+    }
+    std::puts("PASS: native Hope Tree set 61, duplicate rings, 2/3/4 pieces and measured Chinese layout");
+}
 void ModelTests() {
     const auto set = LoadDefinition();
     Require(Valid(set) && set.id == 5 && set.completeCount == 4 && set.members.size() == 16, "native PCOM reads patched set 5");
@@ -446,6 +484,7 @@ void LifecycleTests() {
     }
     Set(owner, 0x440, white.value);
     Set(owner, 0x448, gray.value);
+    HopeTreeTests(white.value);
     Client::m_nGameWidth = 1280;
     Client::m_nGameHeight = 720;
     Move(root, -640, -360);

@@ -26,8 +26,8 @@ foreach ($group in @(
         Copy-Item -LiteralPath "$client/Data/Character/$($group.Folder)/$name" -Destination "$fixture/Character/$($group.Folder)/$name"
     }
 }
-foreach ($item in @(1032084,1112439,1122085,1132040)) {
-    $folder = if ($item -eq 1112439) { 'Ring' } else { 'Accessory' }
+foreach ($item in @(1032084,1112439,1122085,1132040,1032129,1112688,1122185,1132135)) {
+    $folder = if ($item -in 1112439,1112688) { 'Ring' } else { 'Accessory' }
     $name = '{0:D8}.img' -f $item
     New-Item -ItemType Directory -Force "$fixture/Character/$folder" | Out-Null
     Copy-Item -LiteralPath "$client/Data/Character/$folder/$name" -Destination "$fixture/Character/$folder/$name"
