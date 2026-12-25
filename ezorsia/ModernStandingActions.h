@@ -3,6 +3,8 @@
 
 namespace ModernStandingActions {
 using namespace MixedDyeResources;
+using ChairPose = bool(*)(void*,int,int*);
+inline ChairPose& StandingChair(){static ChairPose callback=nullptr;return callback;}
 inline int Replacement(int id,void* manager) {
     static std::map<int,int> cache;
     if(!ModernCapeEffects::Category(id) || !manager)return 0;
@@ -29,6 +31,12 @@ inline int Select(int action,void* avatar,void* manager) {
 }
 static int __fastcall RenderAction(void* avatar,void*,int* flip) {
     const int action=ModernCapeEffects::actionFor(avatar,flip);
+    // A standing chair uses the ordinary stand1 bank. Do not let an outfit
+    // replace it with a floating stance or change the gameplay getter.
+    if (auto pose=StandingChair()) {
+        try {if(pose(avatar,action,flip))return 2;}
+        catch(...) {return action;}
+    }
     // Evan's shared table installer runs separately. Never return an appended
     // index if its bounds/cache installation was rejected for this executable.
     if(*reinterpret_cast<int*>(0x00453b2d)!=AvatarActionIds::Count)return action;

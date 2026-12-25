@@ -5,6 +5,8 @@
 #include "ModernCapeEffects.h"
 #include "ModernChairResources.h"
 #include "ChairMountPose.h"
+#include "ChairFireworks.h"
+#include "ModernStandingActions.h"
 
 #include <array>
 #include <cstring>
@@ -42,8 +44,69 @@ struct ChairState {
     ModernChairResources::Settings settings;
     std::vector<HiddenEffect> hidden;
     std::unique_ptr<ChairMountPose::Pose> mount;
+    std::unique_ptr<ChairFireworks::Show> fireworks;
 };
-std::map<void*,ChairState> g_chairs;
+// PCOM can be unloaded before CRT global destruction. Release chair layers
+// at dismount/avatar destruction, not from a process-detach destructor.
+auto& g_chairs=*new std::map<void*,ChairState>;
+DWORD g_lastRowUpdate=0;
+
+bool EggPose(void* avatar,const ModernChairResources::Settings& settings,const std::wstring& action,int* facing) {
+    auto bytes=static_cast<BYTE*>(avatar);
+    if(!settings.stand1 || action!=L"sit" ||
+       *reinterpret_cast<int*>(bytes+0x4a0) || *reinterpret_cast<int*>(bytes+0x4b4))return false;
+    if(facing && settings.sitLeft)*facing=1; // movement bit, not layer flip
+    return true;
+}
+
+bool StandingEgg(void* avatar,int action,int* facing) {
+    if(g_chairs.empty())return false;
+    auto found=g_chairs.find(avatar);
+    if(found==g_chairs.end() || !found->second.settings.stand1)return false;
+    return EggPose(avatar,found->second.settings,ModernCapeEffects::ActionName(action),facing);
+}
+
+void FixChairFacing(void* user,const ChairState& state) {
+    if(!state.settings.sitLeft)return;
+    // SetActivePortableChair copies the avatar flip into group 10 BEFORE
+    // the new pose is ready. Correct both original layers without rebuilding
+    // the animation or mutating the player's actual movement direction.
+    using namespace MixedDyeResources;
+    auto group=static_cast<BYTE*>(user)+0x26fc;
+    for(int offset:{0x14,0x38,0x20}) {
+        auto layer=*reinterpret_cast<void**>(group+offset);
+        if(layer && Int(layer,0xd4))
+            Check(Method<HRESULT(__stdcall*)(void*,int)>(layer,0xd8)(layer,0));
+    }
+}
+
+void UpdateChairArt(void* user,ChairState& state,void* graphics,void* manager,DWORD now) {
+    if(!state.settings.sitLeft && !state.fireworks)return;
+    try {
+        FixChairFacing(user,state);
+        if(!state.fireworks)return;
+        auto& show=*state.fireworks;
+        show.Update(user,graphics,manager,now);
+        // One grouping pass per scene, not one pass per rider per frame.
+        if(now-g_lastRowUpdate>=80) {
+            g_lastRowUpdate=now;
+            std::vector<ChairFireworks::Seat*> seats;
+            for(auto& entry:g_chairs) {
+                auto& other=entry.second.fireworks;
+                if(!other)continue;
+                other->seat.tier=0;
+                if(now-other->seat.seen>500)other->Clear();
+                if(other->seat.visible)seats.push_back(&other->seat);
+            }
+            ChairFireworks::Group(seats,state.settings.spacing);
+        }
+        show.DrawGroup(graphics);
+    } catch(...) {
+        static unsigned reports=0;
+        if(reports++<12)CrashReporter::RecordEvent("chair.effects","item=%d draw_failed",state.id);
+        state.fireworks.reset();
+    }
+}
 void RestoreEffects(ChairState& state) {
     if (state.mount) {
         try { state.mount->RestoreBody(); } catch (...) { state.mount.reset(); }
@@ -81,6 +144,7 @@ PetCall g_petDestroy=reinterpret_cast<PetCall>(0x00703163);
 PetCall g_petPrepare=reinterpret_cast<PetCall>(0x00703D15);
 void** g_petBasicActions=reinterpret_cast<void**>(0x00BEC21C);
 void** g_chairResourceManager=reinterpret_cast<void**>(0x00BF14E8);
+void** g_chairGraphics=reinterpret_cast<void**>(0x00BF14EC);
 struct PetSeatState {
     void* avatar=nullptr;
     int chair=0,petId=0,action=-1;DWORD until=0,random=0;
@@ -263,7 +327,7 @@ bool TryGetBodyOffset(int itemId, int& x, int& y)
 		try {
 			wchar_t path[96];
 			swprintf_s(path, L"Item/Install/0301.img/%08d/info/bodyRelMove", itemId);
-			auto value = ModernCapeEffects::Resource(path);
+			auto value = ModernCapeEffects::Resource(path,*g_chairResourceManager);
 			auto vector = MixedDyeResources::Query(value.v, MixedDyeResources::VectorIID());
 			if (vector.p) {
 				x = MixedDyeResources::Int(vector.p, 0x20);
@@ -327,9 +391,11 @@ void __fastcall CUserUpdateHook(void* user, void*)
 	}
 	else if(chair!=g_chairs.end()) {
         HideItemEffects(user,chair->second);
+        if(chair->second.settings.sitLeft || chair->second.fireworks)
+            UpdateChairArt(user,chair->second,*g_chairGraphics,*g_chairResourceManager,GetTickCount());
         auto& mount = chair->second.mount;
         if (mount) try {
-            auto graphics = *reinterpret_cast<void**>(0x00BF14EC);
+            auto graphics = *g_chairGraphics;
             mount->Draw(avatar,graphics,GetTickCount());
         } catch (...) {
             try { mount->RestoreBody(); } catch (...) {}
@@ -359,7 +425,10 @@ void __fastcall SetActivePortableChairHook(void* user, void*, int itemId)
 	bool hadChair=g_chairs.erase(avatar)!=0;
 	if(itemId/10000==301 && *reinterpret_cast<int*>(static_cast<BYTE*>(user)+kActiveChairOffset)==itemId && g_chairs.size()<512) {
 		try {
-            auto& state = g_chairs.emplace(avatar,ChairState{itemId,ModernChairResources::Read(itemId)}).first->second;
+            auto& state = g_chairs.emplace(avatar,ChairState{itemId,ModernChairResources::Read(itemId,*g_chairResourceManager)}).first->second;
+            if(itemId==ModernChairResources::Fireworks && state.settings.spacing.gap>0)
+                state.fireworks=std::make_unique<ChairFireworks::Show>();
+            FixChairFacing(user,state);
             // The legacy bucket contains hundreds of other mount-chair schemas.
             // This release verified the rear-only placeholder for the stocking.
             if (itemId == 3019391 && state.settings.mount / 10000 == 198) {
@@ -425,6 +494,7 @@ bool ChairCompatibility::Install()
 	*reinterpret_cast<void**>(0x00AFD5E8)=reinterpret_cast<void*>(PetUpdateHook);
 	DWORD ignored=0;VirtualProtect(reinterpret_cast<void*>(0x00AFD5E8),4,protection,&ignored);
 	LogChair("installed", nullptr, 0, 0, 0);
+	ModernStandingActions::StandingChair()=StandingEgg;
 	ModernCapeEffects::OnAvatarDestroyed() = [](void* avatar) {
 		ClearOffset(static_cast<BYTE*>(avatar) - 0x88);
 		g_chairs.erase(avatar);

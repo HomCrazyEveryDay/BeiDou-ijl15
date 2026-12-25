@@ -5,6 +5,34 @@
 namespace ModernChairResources {
 using namespace MixedDyeResources;
 using ModernCapeEffects::Number;
+constexpr int NewYearEgg = 3015700;
+constexpr int Fireworks = 3013002;
+struct RowSpacing {
+    int gap = 0;
+    std::array<int,5> spans{};
+};
+inline RowSpacing ReadSpacing(void* info) {
+    RowSpacing spacing;
+    auto gap=Resolve(info,L"maxDX");
+    // CMS stores the distance as a string, unlike the integer levelDX entries.
+    if (gap.v.vt==VT_BSTR && gap.v.bstrVal) {
+        wchar_t* end=nullptr;
+        const long n=wcstol(gap.v.bstrVal,&end,10);
+        if (*end || n<1 || n>512) return {};
+        spacing.gap=n;
+    } else spacing.gap=Number(info,L"maxDX",0);
+    if (spacing.gap<1 || spacing.gap>512) return {};
+    auto levels=Resolve(info,L"levelDX");
+    auto property=Query(levels.v,PropertyIID());
+    if (!property.p) return {};
+    int previous=-1;
+    for (size_t i=0;i<spacing.spans.size();++i) {
+        int n=Number(property.p,std::to_wstring(i).c_str(),-1);
+        if (n<=previous || n>4096) return {};
+        previous=spacing.spans[i]=n;
+    }
+    return spacing;
+}
 struct Seat {
     int x=0,y=0,grade=0,reverse=0,minGap=5000,maxGap=10000;
     bool present=false;
@@ -14,6 +42,8 @@ struct Settings {
     bool weapon=false,cape=false,effect=false;
     int mount=0;
     std::array<Seat,3> seats;
+    bool sitLeft=false,stand1=false;
+    RowSpacing spacing;
 };
 inline Settings Read(int id,void* manager=nullptr) {
     Settings result;if(id/10000!=301)return result;
@@ -24,6 +54,14 @@ inline Settings Read(int id,void* manager=nullptr) {
     result.weapon=Number(info.p,L"invisibleWeapon",0)!=0;
     result.cape=Number(info.p,L"invisibleCape",0)!=0;
     result.effect=Number(info.p,L"removeEffect",0)!=0;
+    // Other sitLeft chairs include mounts and custom poses with different
+    // coordinate systems. Only enable the verified two-layer egg here.
+    if (id==NewYearEgg) {
+        result.sitLeft=Number(info.p,L"sitLeft",0)==1;
+        auto action=Resolve(info.p,L"sitAction");
+        result.stand1=action.v.vt==VT_BSTR && action.v.bstrVal && !wcscmp(action.v.bstrVal,L"stand1");
+    }
+    if (id==Fireworks) result.spacing=ReadSpacing(info.p);
     auto customValue=Resolve(info.p,L"customChair");auto custom=Query(customValue.v,PropertyIID());
     if(!custom.p)return result;
     auto type=Resolve(custom.p,L"type");

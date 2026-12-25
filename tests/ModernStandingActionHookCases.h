@@ -47,6 +47,15 @@ static void CheckStandingActionRouting(void* manager) {
     Require(*reinterpret_cast<void**>(0x00BF14E8)==manager,"standing bridge uses the mounted resource manager");
     for(DWORD site:{0x004522d4,0x00453b0a}) {
         auto call=reinterpret_cast<ModernCapeEffects::ActionCall>(site+5+*reinterpret_cast<DWORD*>(site+1));
+        ModernStandingActions::StandingChair()=[](void* who,int action,int* facing) {
+            if(who!=standingAvatarSeen || action!=37)return false;
+            if(facing)*facing=1;
+            return true;
+        };
+        standingNativeAction=37;int seatFacing=0;
+        Require(call(avatar,&seatFacing)==2 && seatFacing==1,"chair selects native stand1 at both render sites");
+        ModernStandingActions::StandingChair()=nullptr;
+        Require(call(avatar,&seatFacing)==37,"leaving chair restores native action");
         for(int item:{1053910,1053909}) {
             std::memcpy(avatar+0x31,&item,4);
             for(int action:{2,3,4,12,162}) {

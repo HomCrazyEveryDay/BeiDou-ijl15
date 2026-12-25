@@ -131,6 +131,63 @@ int main(){
         Check(reinterpret_cast<HRESULT(__cdecl*)(void**,int)>(GetProcAddress(pc,"PcRootNameSpace"))(&ns.p,1));
         BSTR path=SysAllocString(L"Data");Check(Method<HRESULT(__stdcall*)(void*,BSTR)>(fs.p,0x34)(fs.p,path));SysFreeString(path);
         path=SysAllocString(L"/");Check(Method<HRESULT(__stdcall*)(void*,BSTR,void*,int)>(ns.p,0x18)(ns.p,path,fs.p,0));SysFreeString(path);
+        try {
+            BYTE user[0x2b00]{};
+            auto art=ModernCapeEffects::Resource(L"Item/Install/03015.img/03015700/effect/8",rm.p);
+            auto frame=Query(art.v,CanvasIID());
+            check(frame.p!=nullptr,"source greeting frame");
+            Object textLayer(layer(frame.p,0,0,0,nullptr,100));
+            *reinterpret_cast<void**>(user+0x26fc+0x14)=textLayer.p;
+            ChairState egg;egg.settings.sitLeft=true;
+            const auto normal=sample();
+            Check(Method<HRESULT(__stdcall*)(void*,int)>(textLayer.p,0xd8)(textLayer.p,1));
+            const auto reversed=sample();
+            int changed=0;
+            for(size_t i=0;i<normal.size();++i)if(normal[i]!=reversed[i])++changed;
+            check(changed>1000,"positive control reproduces actual reversed text");
+            FixChairFacing(user,egg);
+            check(normal==sample(),"corrected greeting matches every original pixel");
+            release(textLayer.detach());
+
+            Object empty(canvas(2,0)),owner(layer(empty.p,0,0,2,nullptr,100));
+            auto foot=New(create,L"Shape2D#Vector2D",VectorIID());
+            ChairMountPose::Move(foot.p,25,80);
+            *reinterpret_cast<void**>(user+0x11a4)=foot.p;
+            *reinterpret_cast<void**>(user+0x1150)=owner.p;
+            const auto blank=sample();
+            ChairFireworks::Show show;
+            show.Update(user,gr,rm.p,GetTickCount());
+            auto lit=[&](int x1,int y1,int x2,int y2) {
+                auto image=sample();int n=0;
+                for(int y=y1;y<y2;++y)for(int x=x1;x<x2;++x)
+                    if(pixel(image,x,y)!=pixel(blank,x,y))++n;
+                return n;
+            };
+            auto waitFor=[&](int x1,int y1,int x2,int y2,int minimum) {
+                DWORD start=GetTickCount();
+                do {
+                    if(lit(x1,y1,x2,y2)>=minimum)return true;
+                    Sleep(16);
+                }while(GetTickCount()-start<2400);
+                return false;
+            };
+            check(waitFor(-10,50,24,90,40),"real spark becomes visible after initial blank frame");
+            Check(Method<HRESULT(__stdcall*)(void*,int)>(owner.p,0xd8)(owner.p,1));
+            show.Update(user,gr,rm.p,GetTickCount());
+            check(waitFor(26,50,60,90,40),"turned spark appears on opposite side");
+            for(int tier:{2,3,4}) {
+                show.seat.tier=tier;show.seat.dx=(tier-1)*25;show.seat.dy=-20;
+                show.DrawGroup(gr);
+                int center=25+show.seat.dx;
+                check(waitFor(center-240,0,center-80,82,45) && waitFor(center+80,0,center+240,82,45),
+                    "both fountains visible around row midpoint");
+                check(lit(-240,90,365,220)==0,"no firework anchored below the ground");
+                if(tier>2)check(waitFor(center-230,-240,center+230,-25,50),"aerial show visible above seats");
+            }
+            show.Clear();
+            check(blank==sample(),"no residual pixels after leaving chair");
+            puts("PASS real Gr2D original greeting vs mirrored pixels, solo spark on both sides, 3 group animations and dismount");
+        } catch(HRESULT error) {printf("January chairs HRESULT %08x\n",error);return 1;}
         {
             try {
             // Actual v83 PCOM canvases and Gr2D backing surface, both facings.

@@ -150,9 +150,11 @@ void CheckEquipmentEffects(Factory factory,void* manager){
     BYTE avatar[0x1100]{};
     *reinterpret_cast<void**>(avatar+0x10b4)=head.p;*reinterpret_cast<void**>(avatar+0x10b8)=body.p;
     *reinterpret_cast<void**>(avatar+0x10c0)=&face;*reinterpret_cast<void**>(avatar+0x10c8)=&overlay;
-    int actions=0;
+    int actions=0, effects=0;
     for(int id:{1053910,1053909,1053647,1053646,1073379,1022242,1022241,1006882,1006883,1074003,
-                1005617,1102619,1102669,1102811,1102978,1103236,1103298,1103306,1103776,1103996}) {
+                1005617,1102619,1102669,1102811,1102978,1103236,1103298,1103306,1103776,1103996,
+                1005277,1005278,1005943,1005965,1005966,1005971,1005972,1006430,1006880,
+                1102918,1103155,1103357,1103426,1103904,1103912,1104022,1104043,1104158}) {
         auto effect=EffectFor(id,manager);Require(effect.p,"monthly ItemEff dependency loads");
         State state;state.id=id;state.effect.p=effect.detach();
         for(const auto& name:Names(state.effect.p)) {
@@ -173,6 +175,13 @@ void CheckEquipmentEffects(Factory factory,void* manager){
         }
         Sync(state,&graph,avatar,&overlay,L"stand1",0);
         auto layer=static_cast<Layer*>(state.layer.p);
+        Require(layer && layer->frames,"monthly equipment renders a standing pose");
+        ++effects;
+        if(id==1104158) {
+            Require(layer->frames==12 && layer->origin==head.p && layer->z==-2,
+                "New Year music circle keeps all twelve frames behind the head");
+            for(int i=0;i<12;++i)Require(layer->delays[i]==120,"New Year cape frame timing");
+        }
         if(id==1022241 || id==1022242)Require(layer->overlay==&face && layer->z==1 && layer->frames==6,"eye effect follows head and face depth");
         if(id==1073379) {
             Require(layer->frames==8 && layer->z==-3 && state.sequence==L"stand1","fixed=1 shoe keeps its eight frames and stand depth");
@@ -200,7 +209,7 @@ void CheckEquipmentEffects(Factory factory,void* manager){
     int empty=0;std::memcpy(avatar+0x39,&empty,4);TickEquipment(avatar,manager,&graph,L"stand1",0);
     Require(live==4 && !state[7].layer.p && state[9].layer.p,"unequipping shoes releases only their layer");
     States().erase(avatar);Require(live==0,"avatar destruction releases all equipment effects");
-    std::printf("PASS 20 equipment effects: %d source actions, nested UOLs, five concurrent slots, visibility and lifecycle\n",actions);
+    std::printf("PASS %d equipment effects: %d source actions, nested UOLs, five concurrent slots, visibility and lifecycle\n",effects,actions);
 }
 void CheckChairCoordinates(void* manager){
     for(auto entry:{POINT{3018197,-72},POINT{3019686,-123},POINT{3018806,-153}}){
@@ -279,6 +288,7 @@ void CheckChairSettings(Factory factory,void* manager){
 #include "SchoolSetEffectsCases.h"
 #include "ModernStandingActionsCases.h"
 #include "SplitChairResourcesCases.h"
+#include "ChairFireworksCases.h"
 int wmain(int argc,wchar_t** argv){
     SetErrorMode(SEM_FAILCRITICALERRORS|SEM_NOGPFAULTERRORBOX);setvbuf(stdout,nullptr,_IONBF,0);
     Require((argc==2 || argc==3) && SetCurrentDirectoryW(argv[1]),"client resource directory");Check(CoInitialize(nullptr));
@@ -295,5 +305,6 @@ int wmain(int argc,wchar_t** argv){
     path=SysAllocString(L"/");Check(Method<HRESULT(__stdcall*)(void*,BSTR,void*,int)>(ns.p,0x18)(ns.p,path,fs.p,0));SysFreeString(path);
     SplitChairTests::Install(factory,rm.p);
     try {SplitChairTests::CheckChairs(rm.p);CheckWeapons(factory,rm.p);CheckCapes(factory,rm.p);CheckEquipmentEffects(factory,rm.p);CheckSchoolSets(factory,rm.p);CheckStandingAndRotation(factory,rm.p);CheckChairCoordinates(rm.p);CheckChairSettings(factory,rm.p);}catch(HRESULT hr){std::printf("HRESULT %08x\n",hr);return 1;}
+    try {ChairCases::CheckJanuary(factory,rm.p);}catch(HRESULT hr){std::printf("chair HRESULT %08x\n",hr);return 1;}
     return 0;
 }
