@@ -8,6 +8,7 @@
 #include "CrashReporter.h"
 #include "ModernCapeEffects.h"
 #include "ModernSetEffects.h"
+#include "ModernWeaponParticles.h"
 #include "ModernStandingActions.h"
 #include "EquipmentGenderTooltip.h"
 
@@ -572,6 +573,7 @@ static bool Install() {
     const bool standingActions = ModernStandingActions::Install();
     CrashReporter::RecordEvent("equipment.standing-actions","installed=%d",standingActions);
     ModernSetEffects::Install(capeEffects);
+    ModernWeaponParticles::Install(capeEffects);
     const bool genderTitle = EquipmentGenderTooltip::Install();
     CrashReporter::RecordEvent("equipment.compat", "install icon=%d faceImage=%d petEquipment=%d petRenderTrace=%d petActionUol=%d", icon, face, pet, petTrace, petActionUol);
     CrashReporter::RecordEvent("equipment.cape-effect", "install=%d", capeEffects);

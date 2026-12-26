@@ -6,6 +6,7 @@
 namespace CrashReporter {void RecordEvent(const char*,const char*,...) {}}
 bool Memory::SetHook(bool,void**,void*){return false;}
 #include "../ezorsia/ModernCapeEffects.h"
+#include "../ezorsia/ModernWeaponParticles.h"
 #include "../ezorsia/ChairCompatibility.cpp"
 namespace ClientLog {void Append(Component,const char*,...) {}}
 using namespace MixedDyeResources;
@@ -240,6 +241,97 @@ int main(){
             release(owner);release(transparent);
             } catch (HRESULT error) {printf("mount HRESULT %08x\n",error);return 1;}
             puts("PASS Christmas stocking chair 12 frames, exact rendered source pixels in both facings, seat offsets and standing");
+        }
+        {
+            using namespace ModernWeaponParticles;
+            Install(true);
+            Object empty(canvas(2,0)),owner(layer(empty.p,0,0,2,nullptr,100));
+            auto anchor=New(create,L"Shape2D#Vector2D",VectorIID());
+            BYTE model[0x1100]{};
+            *reinterpret_cast<void**>(model+0x10b8)=anchor.p;
+            *reinterpret_cast<void**>(model+0x10c8)=owner.p;
+            auto equip=[&](int id,int base){
+                std::memcpy(model+0x19,&id,4);std::memcpy(model+0x49,&base,4);
+            };
+            auto baseline=sample();
+            auto changes=[&](const std::vector<unsigned>& pixels,const std::vector<unsigned>& reference) {
+                int count=0;
+                for(size_t i=0;i<pixels.size();++i)if(pixels[i]!=reference[i])++count;
+                return count;
+            };
+            DWORD now=1000;
+            auto tick=[&](const wchar_t* pose,int flip=0){
+                TickAt(model,rm.p,gr,pose,flip,now);
+            };
+            auto& states=Cached().avatars;
+            for(int id:{1702884,1703115}) {
+                equip(id,1302000);
+                for(auto action:{L"stand1",L"stand2",L"walk1",L"walk2",L"jump"}) {
+                    tick(action);
+                    auto& state=states.at(model);
+                    if(id==1702884 && !wcscmp(action,L"jump")){
+                        check(state.sprites.empty() && baseline==sample(),"no invented spear jump");
+                        continue;
+                    }
+                    check(state.sprites.size()==2,"both particle layers attached");
+                    for(auto& sprite:state.sprites){
+                        check(sprite.layer.p && Int(sprite.layer.p,0xb0)==sprite.pose.z && Int(sprite.layer.p,0xf0)==1,"original depth and additive blend");
+                        check(Int(sprite.layer.p,0x20)+sprite.stream->field.cx==state.offsets[0].x+sprite.pose.x,"navel anchored source origin");
+                        check(Int(sprite.layer.p,0x28)+sprite.stream->field.cy==state.offsets[0].y+sprite.pose.y,"pose height");
+                        auto& field=sprite.stream->field;
+                        check(!field.dots.empty() && int(field.dots.size())<=field.p.count,"seeded within source particle count");
+                    }
+                    auto first=sample();
+                    int lit=changes(first,baseline);
+                    check(lit>150,"real installed particles visible");
+                    tick(action,1);
+                    auto mirrored=sample();
+                    check(changes(mirrored,first)>150,"turning mirrors particles");
+                    tick(action);
+                    check(sample()==first,"turning back preserves simulation");
+                    now+=90;tick(action);
+                    check(changes(first,sample())>50,"native canvas pixels change as particles drift");
+                    printf("PASS Gr2D weapon=%d action=%ls visible=%d\n",id,action,lit);
+                }
+                tick(L"stabO1");
+                check(states.at(model).sprites.empty() && sample()==baseline,"no stray particles in attack poses");
+            }
+            equip(1703115,1492000);tick(L"stand1");
+            auto& gun=states.at(model);
+            check(gun.sprites.size()==2 && gun.sprites[0].pose.x==-71,"gun-specific origin");
+            *reinterpret_cast<int*>(model+0x4f0)=1;
+            tick(L"stand1");
+            check(Int(gun.sprites[0].layer.p,0x20)+gun.sprites[0].stream->field.cx==-71-7,"follow body frame");
+            setColor(owner.p,0x80ffffff);tick(L"stand1");
+            check((color(gun.sprites[0].layer.p)>>24)==128,"owner opacity inherited");
+            setColor(owner.p,0x00ffffff);tick(L"stand1");
+            check(sample()==baseline,"hidden owner leaves no glow");
+            setColor(owner.p,0xffffffff);
+            ModernCapeEffects::HiddenByChair()=[](void*,int){return true;};tick(L"stand1");
+            check(!states.count(model) && sample()==baseline,"hidden by chair");
+            ModernCapeEffects::HiddenByChair()=nullptr;
+            ModernCapeEffects::TickEffects(model,rm.p,gr,L"stand1");
+            check(states.at(model).sprites.size()==2 && changes(sample(),baseline)>150,"production callback restores effect");
+            equip(0,1302000);tick(L"stand1");
+            check(!states.count(model) && sample()==baseline,"unequipped weapon removed");
+            equip(1702884,1302000);tick(L"stand1");
+            BYTE other[sizeof(model)]{};
+            std::memcpy(other,model,sizeof(model));
+            auto second=New(create,L"Shape2D#Vector2D",VectorIID());
+            ChairMountPose::Move(second.p,170,30);
+            *reinterpret_cast<void**>(other+0x10b8)=second.p;
+            TickAt(other,rm.p,gr,L"stand1",1,now);
+            auto& one=states.at(model).sprites.at(0);
+            auto& two=states.at(other).sprites.at(0);
+            check(one.stream==two.stream && one.layer.p!=two.layer.p &&
+                  Int(one.layer.p,0xd4)==0 && Int(two.layer.p,0xd4)==1,"shared emitter, independent facing and layer");
+            check(Int(two.layer.p,0x20)+two.stream->field.cx==170+7+53,"mirrored offset from second body");
+            ModernCapeEffects::OnWeaponDestroyed()(model);
+            check(!states.count(model) && changes(sample(),baseline)>150,"other avatar still visible");
+            ModernCapeEffects::OnWeaponDestroyed()(other);
+            check(!states.count(other) && sample()==baseline,"destroyed avatar releases particle layers");
+            Cached().streams.clear();Install(false);
+            puts("PASS real weapon particles, body frame, opacity, chair, unequip and destroy");
         }
         auto shield=canvas(500,0xff00ffff);
         auto owner=layer(shield,-250,-250,500,nullptr,100);

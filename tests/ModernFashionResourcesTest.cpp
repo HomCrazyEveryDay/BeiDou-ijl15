@@ -7,6 +7,7 @@ namespace CrashReporter {void RecordEvent(const char*,const char*,...) {}}
 bool Memory::SetHook(bool,void**,void*){return false;}
 #include "ModernWeaponResources.h"
 #include "ModernCapeEffects.h"
+#include "ModernWeaponParticles.h"
 #include "../ezorsia/ChairCompatibility.cpp"
 namespace ClientLog {void Append(Component,const char*,...) {}}
 using namespace MixedDyeResources;
@@ -51,6 +52,111 @@ void InitMock(){
     layerMethods[0x11c/4]=reinterpret_cast<void*>(Visible);layerMethods[0x118/4]=reinterpret_cast<void*>(GetVisible);
     layerMethods[0x104/4]=reinterpret_cast<void*>(Insert);layerMethods[0x110/4]=reinterpret_cast<void*>(Animate);
     graphMethods[0x64/4]=reinterpret_cast<void*>(Create);
+}
+void CheckCapFrames(Factory factory,void* manager){
+    auto get=Method<ModernWeaponResources::Getter>(manager,0x1c);
+    VARIANT missing{};missing.vt=VT_ERROR;missing.scode=DISP_E_PARAMNOTFOUND;
+    auto read=[&](const std::wstring& path) {
+        BSTR name=SysAllocString(path.c_str());Value out;
+        auto hr=ModernWeaponResources::GetObject(get,factory,manager,name,missing,missing,&out.v);
+        SysFreeString(name);Check(hr);return out;
+    };
+    int aliases=0,attacks=0,unreadable=0;
+    for(int id:{1000003,1004831,1004923,1005482,1005483,1005617,1005835,1005943,1006024,1006053}){
+        std::wstring path=L"Character/Cap/0"+std::to_wstring(id)+L".img";
+        auto raw=ModernCapeEffects::Resource(path,manager);auto source=Query(raw.v,PropertyIID());
+        auto fixed=read(path);auto root=Query(fixed.v,PropertyIID());
+        Require(root.p && source.p && Names(root.p)==Names(source.p),"cap action list preserved");
+        if(id==1000003)Require(root.p==source.p,"legacy cap is not rebuilt");
+        for(const auto& a:Names(source.p)){
+            auto av=Resolve(source.p,a);auto action=Query(av.v,PropertyIID());if(!action.p)continue;
+            auto fv=Resolve(root.p,a);auto adapted=Query(fv.v,PropertyIID());
+            for(const auto& key:Names(action.p)){
+                if(!ModernWeaponResources::Numeric(key))continue;
+                Value before;Get(action.p,key,&before.v);Value after;Get(adapted.p,key,&after.v);
+                if(!Query(before.v,UolIID()).p){
+                    Require(MixedDyeResources::Unknown(before.v)==MixedDyeResources::Unknown(after.v),"normal cap frame unchanged");
+                    continue;
+                }
+                const auto frame=a+L"/"+key;
+                auto expected=Resolve(source.p,frame);
+                Require(Query(after.v,PropertyIID()).p && MixedDyeResources::Unknown(after.v)==MixedDyeResources::Unknown(expected.v),"native numbered frame points to the exact target");
+                ++aliases;
+                if(a!=L"stabO1" && a!=L"stabO2")continue;
+                ++attacks;
+                auto direct=read(path+L"/"+frame+L"/default");
+                auto expectedCanvas=Resolve(source.p,frame+L"/default");
+                auto canvas=Query(direct.v,CanvasIID());
+                Require(canvas.p && canvas.p==Query(expectedCanvas.v,CanvasIID()).p,"direct attack lookup preserves pixels, placement and depth");
+                int visible=0,w=Int(canvas.p,0x40),h=Int(canvas.p,0x48);
+                for(int y=0;y<h;y++)for(int x=0;x<w;x++)visible+=Pixel(canvas.p,x,y,w,h)>>24?1:0;
+                Require(visible>0,"real attack artwork has visible pixels");
+                try {auto old=ModernCapeEffects::Resource(path+L"/"+frame+L"/default",manager);
+                    if(!Query(old.v,CanvasIID()).p)++unreadable;
+                } catch(HRESULT){++unreadable;}
+            }
+        }
+    }
+    Require(attacks==32 && unreadable==32,"reproduce all eight caps losing both stab frames before adaptation");
+    std::printf("PASS cap frame aliases %d, stab frames %d (native missing %d), legacy preserved\n",aliases,attacks,unreadable);
+}
+void CheckWeaponParticles(Factory factory,void* manager){
+    using ModernWeaponParticles::ReadAttachments;
+    std::set<std::wstring> names;
+    int poses=0;
+    for(int id:{1702884,1703115}){
+        auto image=ModernCapeEffects::Resource(L"Character/Weapon/0"+std::to_wstring(id)+L".img",manager);
+        auto root=Query(image.v,PropertyIID());Require(root.p,"weapon root");
+        for(auto& type:Names(root.p)){
+            if(!ModernWeaponResources::Numeric(type))continue;
+            for(auto action:{L"stand1",L"walk1",L"stand2",L"walk2",L"jump",L"stabO1",L"sit"}){
+                const std::wstring pose=action;
+                bool second=pose.back()==L'2',jump=pose==L"jump",gun=type==L"49";
+                auto items=ReadAttachments(root.p,_wtoi(type.c_str()),pose);
+                if(pose==L"stabO1" || pose==L"sit" || (jump && id==1702884) ||
+                    (second && (type==L"21" || (gun && id==1703115)))){
+                    Require(items.empty(),"do not copy a different pose's particles");continue;
+                }
+                Require(items.size()==2,"each source pose has two emitters");
+                int x,y;
+                if(id==1702884) {
+                    std::wstring prefix=pose.find(L"walk")==0?L"BluechainWeapon_Move":L"BluechainWeapon_Stand";
+                    Require(items[0].name==prefix && items[1].name==prefix+L"_Back" && items[0].z==2 && items[1].z==1,"spear pose and z");
+                    x=second?35:-53;y=second?-60:-1;
+                }else{
+                    Require(items[0].name==L"ML13th_dust" && items[1].name==L"ML13th_smog" && items[0].z==-2 && items[1].z==-2,"dust, smog and negative depth");
+                    x=gun?(jump?-55:pose==L"walk1"?-69:-71):(jump?49:second?33:-53);
+                    y=jump?-37:second?-56:gun && pose==L"walk1"?-16:-2;
+                }
+                for(auto& item:items){
+                    Require(item.x==x && item.y==y,"each weapon type retains its source offsets");
+                    names.insert(item.name);
+                }
+                ++poses;
+            }
+        }
+        if(id==1703115){
+            auto adapted=ModernWeaponResources::Adapt(root.p,factory);Require(adapted.p,"shared type adapter active");
+            for(int type:{31,32,33,37,38,40,41,42,43,44,45,46,47,48,49}){
+                auto jump=ReadAttachments(adapted.p,type,L"jump");
+                Require(jump.size()==2 && jump[0].x==(type==49?-55:49),"integrated common actions and dedicated gun");
+            }
+        }
+    }
+    Require(poses==130 && names.size()==6,"all source poses and particle names");
+    for(const auto& name:names){
+        WeaponParticleField::Field f;
+        ModernWeaponParticles::ReadSource(manager,name,f);
+        f.Initialize(27);
+        bool dust=name==L"ML13th_dust",smog=name==L"ML13th_smog",back=name.find(L"_Back")!=std::wstring::npos;
+        Require(f.p.count==(dust?40:smog?20:back?500:13) && f.p.life.value==(dust?20:smog?12:back?2:4.5f),"original counts and lifetime");
+        Require(f.texture.width==(dust?200:smog?300:back?32:384),"unmodified texture width");
+        for(int i=0;i<1800;++i)f.Advance(.03f);
+        f.Paint();
+        Require(!f.dots.empty() && f.dots.size()<=size_t(f.p.count),"persistent bounded emission across lifetimes");
+        Require(std::any_of(f.pixels.begin(),f.pixels.end(),[](unsigned p){return (p&0xffffff)!=0;}),"each emitter contributes visible art");
+    }
+    std::puts("PASS 130 source poses, 260 emitters, 6 original profiles, 54s continuous simulation and common weapon mapping");
 }
 void CheckWeapons(Factory factory,void* manager){
     int adapted=0;
@@ -303,6 +409,8 @@ int wmain(int argc,wchar_t** argv){
     Check(reinterpret_cast<HRESULT(__cdecl*)(void**,int)>(GetProcAddress(pcom,"PcRootNameSpace"))(&ns.p,1));
     BSTR path=SysAllocString(argc==3?argv[2]:L"Data");Check(Method<HRESULT(__stdcall*)(void*,BSTR)>(fs.p,0x34)(fs.p,path));SysFreeString(path);
     path=SysAllocString(L"/");Check(Method<HRESULT(__stdcall*)(void*,BSTR,void*,int)>(ns.p,0x18)(ns.p,path,fs.p,0));SysFreeString(path);
+    CheckCapFrames(factory,rm.p);
+    try {CheckWeaponParticles(factory,rm.p);}catch(HRESULT hr){std::printf("particle HRESULT %08x\n",hr);return 1;}
     SplitChairTests::Install(factory,rm.p);
     try {SplitChairTests::CheckChairs(rm.p);CheckWeapons(factory,rm.p);CheckCapes(factory,rm.p);CheckEquipmentEffects(factory,rm.p);CheckSchoolSets(factory,rm.p);CheckStandingAndRotation(factory,rm.p);CheckChairCoordinates(rm.p);CheckChairSettings(factory,rm.p);}catch(HRESULT hr){std::printf("HRESULT %08x\n",hr);return 1;}
     try {ChairCases::CheckJanuary(factory,rm.p);}catch(HRESULT hr){std::printf("chair HRESULT %08x\n",hr);return 1;}

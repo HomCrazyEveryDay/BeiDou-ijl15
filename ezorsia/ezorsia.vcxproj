@@ -267,6 +267,8 @@
     <ClInclude Include="ModernWeaponResources.h" />
     <ClInclude Include="ModernChairResources.h" />
     <ClInclude Include="ModernCapeEffects.h" />
+    <ClInclude Include="ModernWeaponParticles.h" />
+    <ClInclude Include="WeaponParticleField.h" />
     <ClInclude Include="ModernSetEffects.h" />
     <ClInclude Include="ModernStandingActions.h" />
     <ClInclude Include="AvatarActionIds.h" />

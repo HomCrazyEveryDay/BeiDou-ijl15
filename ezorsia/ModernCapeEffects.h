@@ -21,6 +21,8 @@ inline DestroyCallback& OnAvatarDestroyed(){static DestroyCallback callback=null
 inline DestroyCallback& OnSetEffectsDestroyed(){static DestroyCallback callback=nullptr;return callback;}
 using SetEffectsCallback=void(*)(void*,void*,void*,const std::wstring&,int);
 inline SetEffectsCallback& UpdateSetEffects(){static SetEffectsCallback callback=nullptr;return callback;}
+inline SetEffectsCallback& UpdateWeaponParticles(){static SetEffectsCallback callback=nullptr;return callback;}
+inline DestroyCallback& OnWeaponDestroyed(){static DestroyCallback callback=nullptr;return callback;}
 using HiddenCallback=bool(*)(void*,int);
 inline HiddenCallback& HiddenByChair(){static HiddenCallback callback=nullptr;return callback;}
 inline Value Resource(const std::wstring& path,void* manager=nullptr) {
@@ -233,6 +235,7 @@ inline void TickEffects(void* avatar,void* manager,void* graphics,const std::wst
     const int flip=ImageFlip(avatar);
     TickEquipment(avatar,manager,graphics,name,flip);
     if(UpdateSetEffects())UpdateSetEffects()(avatar,manager,graphics,name,flip);
+    if(UpdateWeaponParticles())UpdateWeaponParticles()(avatar,manager,graphics,name,flip);
 }
 inline void Tick(void* avatar) {
     const int action=actionFor(avatar,nullptr);
@@ -244,6 +247,7 @@ static void __fastcall Destroy(void* avatar,void*) {
     VisitorsPhase::ForgetAvatar(avatar);
     States().erase(avatar);
     if(OnSetEffectsDestroyed())OnSetEffectsDestroyed()(avatar);
+    if(OnWeaponDestroyed())OnWeaponDestroyed()(avatar);
     if(OnAvatarDestroyed())OnAvatarDestroyed()(avatar);
     destroy(avatar);
 }

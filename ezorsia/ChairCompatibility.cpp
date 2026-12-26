@@ -505,7 +505,8 @@ bool ChairCompatibility::Install()
 	ModernCapeEffects::HiddenByChair()=[](void* avatar,int item) {
 		auto found=g_chairs.find(avatar);
 		return found!=g_chairs.end() && (found->second.settings.effect ||
-			(item/10000==110 && found->second.settings.cape));
+			(item/10000==110 && found->second.settings.cape) ||
+			(item/10000==170 && found->second.settings.weapon));
 	};
 	return true;
 }
