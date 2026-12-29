@@ -201,6 +201,7 @@
     <ClInclude Include="VisitorsTimerTooltip.h" />
     <ClInclude Include="AranCombatStep.h" />
     <ClInclude Include="WarriorRush.h" />
+    <ClInclude Include="MagicalMitten.h" />
     <ClInclude Include="ComboTempestDamage.h" />
     <ClInclude Include="ComboTempestCritical.h" />
     <ClInclude Include="EquipmentCritical.h" />

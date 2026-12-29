@@ -9,6 +9,7 @@
     <ClInclude Include="DualBladeRules.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="NumpadPickupFix.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="V83Patches.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="MagicalMitten.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="DualBladeRuntime.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="DualBladeState.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="AvatarActionIds.h"><Filter>Header Files</Filter></ClInclude>

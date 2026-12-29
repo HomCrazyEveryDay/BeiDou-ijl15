@@ -26,6 +26,7 @@
 #include "VisitorsTimerTooltip.h"
 #include "AranCombatStep.h"
 #include "WarriorRush.h"
+#include "MagicalMitten.h"
 #include "ComboTempestCritical.h"
 #include "EquipmentCritical.h"
 #include "HpMpAlert.h"
@@ -1271,6 +1272,9 @@ namespace
 		InstallAssassinateNoCharge();
 		InstallAntidoteDuringDarkSight();
 		InstallHurricaneMovement();
+		if (!MagicalMitten::Install(GetModuleHandleW(nullptr))) {
+			ClientLog::Append(ClientLog::Component::Lifecycle, "magical_mitten_install_failed");
+		}
 		SkillTooltipLayout::Install();
 		SkillPointSync::Install();
 		if (!EvanSpReset::Install(GetModuleHandleW(nullptr)))
