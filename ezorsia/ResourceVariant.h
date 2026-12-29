@@ -9,6 +9,22 @@
 // belongs to the game pool, not OleAut32. Inputs created with SysAllocString
 // remain caller-owned and must still be released with SysFreeString.
 namespace ResourceVariant {
+// The resource manager may be absent during login or throw on missing WZ paths.
+// Keep the SEH boundary free of objects that need C++ stack unwinding.
+inline HRESULT ReadObject(DWORD managerSlot, BSTR path, VARIANT* out) {
+    __try {
+        void* manager = *reinterpret_cast<void**>(managerSlot);
+        if (!manager) return E_POINTER;
+        VARIANT missing{};
+        missing.vt = VT_ERROR;
+        missing.scode = DISP_E_PARAMNOTFOUND;
+        using Get = HRESULT(__stdcall*)(void*, BSTR, VARIANT, VARIANT, VARIANT*);
+        const auto methods = *reinterpret_cast<void***>(manager);
+        return reinterpret_cast<Get>(methods[7])(manager, path, missing, missing, out);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return E_UNEXPECTED; }
+}
+
 struct Allocator {
     using Allocate = void* (__stdcall*)(size_t);
     using Free = void (__stdcall*)(void*);

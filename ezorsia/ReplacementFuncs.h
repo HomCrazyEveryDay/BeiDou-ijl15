@@ -1,6 +1,7 @@
 #pragma once
 #include "AutoTypes.h"
 #include "SecondPendantSlot.h"
+#include "DualBladeState.h"
 
 static bool ownLoginFrame;
 static bool ownCashShopFrame;
@@ -2266,6 +2267,13 @@ bool Hook_StringPool__GetString(bool bEnable)	//hook stringpool modification //t
 	_StringPool__GetString_t _StringPool__GetString_Hook = [](void* pThis, void* edx, ZXString<char>* result, unsigned int nIdx, char formal) ->  ZXString<char>*
 	{
 		auto ret = _StringPool__GetString(pThis, edx, result, nIdx, formal);
+        if (ret && DualBlade::ActiveBranch()) {
+            const char* path = static_cast<const char*>(*ret);
+            if (const char* alt = DualBlade::TabPath(path)) {
+                *ret = alt;
+                return ret;
+            }
+        }
 		if (Client::SwitchChinese)
 		{
 			const char* text = ret ? static_cast<const char*>(*ret) : nullptr;

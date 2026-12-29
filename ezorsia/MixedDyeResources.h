@@ -37,6 +37,15 @@ struct Value {
 inline void Check(HRESULT hr){if(FAILED(hr))throw hr;}
 inline IUnknown* Unknown(const VARIANT& v){return v.vt==VT_UNKNOWN?v.punkVal:v.vt==VT_DISPATCH?v.pdispVal:nullptr;}
 inline Object Query(const VARIANT& v,const GUID& iid){Object out;auto u=Unknown(v);if(u)u->QueryInterface(iid,&out.p);return out;}
+inline Object ReadCanvas(DWORD managerSlot, const wchar_t* path) {
+    BSTR name = SysAllocString(path);
+    if (!name) return {};
+    Value value;
+    const auto result = ResourceVariant::ReadObject(managerSlot, name, &value.v);
+    SysFreeString(name);
+    if (FAILED(result)) return {};
+    return Query(value.v, CanvasIID());
+}
 inline VARIANT Integer(int n){VARIANT v{};v.vt=VT_I4;v.lVal=n;return v;}
 inline Object New(Factory factory,const wchar_t* name,const GUID& iid){Object p;Check(factory(name,&iid,&p.p,nullptr));if(!p.p)throw E_POINTER;return p;}
 inline void Get(void* property,const std::wstring& name,VARIANT* out){

@@ -5,6 +5,8 @@ namespace ModernStandingActions {
 using namespace MixedDyeResources;
 using ChairPose = bool(*)(void*,int,int*);
 inline ChairPose& StandingChair(){static ChairPose callback=nullptr;return callback;}
+using MovementPose = int(*)(void*,int);
+inline MovementPose& Movement(){static MovementPose callback=nullptr;return callback;}
 inline int Replacement(int id,void* manager) {
     static std::map<int,int> cache;
     if(!ModernCapeEffects::Category(id) || !manager)return 0;
@@ -40,7 +42,14 @@ static int __fastcall RenderAction(void* avatar,void*,int* flip) {
     // Evan's shared table installer runs separately. Never return an appended
     // index if its bounds/cache installation was rejected for this executable.
     if(*reinterpret_cast<int*>(0x00453b2d)!=AvatarActionIds::Count)return action;
-    try{return Select(action,avatar,*reinterpret_cast<void**>(0x00BF14E8));}
+    try {
+        const auto pose=Movement();
+        if (pose && unsigned(action)<=3u) {
+            const int replacement=pose(avatar,action);
+            if(replacement!=action)return replacement;
+        }
+        return Select(action,avatar,*reinterpret_cast<void**>(0x00BF14E8));
+    }
     catch(...){return action;}
 }
 inline bool Install() {

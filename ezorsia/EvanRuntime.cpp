@@ -349,6 +349,24 @@ const DWORD masteryReturn = Native(0x004E8F09);
 __declspec(naked) void EvanMastery() {
     __asm {
         mov eax, [esp+4]
+        // A spurious 4-byte master level on any other 432 skill shifts the entire login.
+        cmp eax, 4300000
+        jl nativeOrEvan
+        cmp eax, 4350000
+        jge nativeOrEvan
+        cmp eax, 4340000
+        jge hasMastery
+        cmp eax, 4311003
+        je hasMastery
+        cmp eax, 4321000
+        je hasMastery
+        cmp eax, 4331002
+        je hasMastery
+        cmp eax, 4331005
+        je hasMastery
+        xor eax, eax
+        ret
+    nativeOrEvan:
         cmp eax, 22111001
         je hasMastery
         cmp eax, 22141002

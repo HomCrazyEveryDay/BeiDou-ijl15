@@ -15,7 +15,7 @@ bool missingResource;
 unsigned char user[0x600]{}, otherUser[0x600]{}, context[0x20C0]{}, character[0x100]{};
 unsigned char levelData[0xE8]{};
 void* methods[17]{};
-int entries[] = {1066,1067,10001066,10001067,20001066,20001067,20011066,20011067};
+int entries[] = {1066,1067,10001066,10001067,20001066,20001067,20011066,20011067,4321001};
 void* database = reinterpret_cast<void*>(0x12345678);
 std::vector<unsigned char> reactorPacket;
 
@@ -39,7 +39,7 @@ int __fastcall Job(void* instance, void*) {
 void* __fastcall Resource(void* instance, void*, int skill) {
     Require(instance == database, "skill database receiver");
     for (auto& entry : entries) if (entry == skill) return missingResource ? nullptr : &entry;
-    Require(false, "only Visitors use synthetic resource lookup");
+    Require(false, "unexpected synthetic skill resource lookup");
     return nullptr;
 }
 int __fastcall Cast(void* instance, void*, int skill, int scan, void* result) {
@@ -50,7 +50,7 @@ int __fastcall NativeLevelFallback(void* instance, void*, void* data, int skill,
     Require(instance == database && data, "native level fallback ABI");
     ++fallbackCount; lastSkill = skill;
     if (entry) *entry = reinterpret_cast<void*>(0x7777);
-    return 23;
+    return skill == 4321000 ? 18 : 23;
 }
 __declspec(naked) void LevelFallback() {
     __asm {
@@ -245,6 +245,26 @@ void LevelsAndInputs() {
     const auto query = reinterpret_cast<Level>(Target(0x007616F6));
     const auto casting = reinterpret_cast<Level>(Target(0x009675D5));
     const auto key = reinterpret_cast<Key>(Target(0x0094FA28));
+    DualBlade::Current().identity.job = 432;
+    DualBlade::Current().tornadoLevel = 18;
+    DualBlade::Current().tornadoEnd = GetTickCount() + 1000;
+    void* spin = nullptr;
+    Require(!InputSkill(user,1066) && VisitorLevel(database,character,4321001,&spin,true)==-1,
+            "no derived attack or borrowed level if blade installation failed");
+    DualBlade::detail::RuntimeReady().store(true);
+    Require(query(database,nullptr,character,4321001,&spin)==18 && lastSkill==4321000 &&
+            spin && *static_cast<int*>(spin)==4321001,"derived attack borrows only the parent level");
+    Require(casting(database,nullptr,character,4321001,nullptr)==18,"derived level without output");
+    missingResource=true;
+    Require(casting(database,nullptr,character,4321001,&spin)==0 && !spin,"missing attack resource");
+    missingResource=false;
+    Set(user,0x528,0);
+    Require(InputSkill(user,1066)==4321001 && !InputSkill(user,1067) && !InputSkill(otherUser,1066),"local normal attack only");
+    Set(user,0x528,64); currentJob=432;
+    Require(InputSkill(user,1066)==1066,"Visitors take priority over a pending spin");
+    Set(user,0x528,0); DualBlade::Current().tornadoEnd=GetTickCount();
+    Require(!InputSkill(user,1066),"expired spin");
+    DualBlade::Current()={};
     const int jobs[] = {0,112,232,522,900,1000,1112,1512,2000,2100,2112,2001,2200,2218};
     for (int job : jobs) {
         currentJob = job;

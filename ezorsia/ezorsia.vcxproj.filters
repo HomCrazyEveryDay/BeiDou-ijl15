@@ -6,6 +6,10 @@
     <ClInclude Include="EquipmentGenderTooltip.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="ModernSetEffects.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="ModernStandingActions.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="DualBladeRules.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="V83Patches.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="DualBladeRuntime.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="DualBladeState.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="AvatarActionIds.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="ModuleAuditCrypto.h"><Filter>Header Files</Filter></ClInclude>
   </ItemGroup>
@@ -386,6 +390,8 @@
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="DualBladeRuntime.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="DualBladeEffects.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="dllmain.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

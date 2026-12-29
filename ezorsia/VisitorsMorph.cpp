@@ -1,7 +1,9 @@
 #include "stdafx.h"
 #include "VisitorsMorph.h"
 #include "VisitorsShuttle.h"
+#include "DualBladeState.h"
 #include "ClientLog.h"
+#include "V83Patches.h"
 #include <cstdio>
 #include <cstring>
 
@@ -51,7 +53,19 @@ int SkillBase(int skill) {
 }
 
 int __cdecl InputSkill(void* user, int baseSkill) {
-    if (!MorphLevel(user)) return 0;
+    if (!MorphLevel(user)) {
+        // A running Tornado Spin consumes only the normal attack key.
+        if (!DualBlade::Installed() || baseSkill != 1066 || !user || user != LocalUser() || Field<int>(user, 0x528)) return 0;
+        const auto& state = DualBlade::Current();
+        const auto now = GetTickCount();
+        if (state.CanSpin(now)) return 4321001;
+        if (state.CanFollow(4321001, 20, now)) {
+            using Level = int(__thiscall*)(void*, int);
+            if (DualBlade::Grounded(DualBlade::Controller(user)) &&
+                    reinterpret_cast<Level>(Native(0x0096004B))(user, 4321000) == 20) return 4321001;
+        }
+        return 0;
+    }
     const auto methods = *reinterpret_cast<void***>(user);
     const int job = reinterpret_cast<GetJob>(methods[16])(user);
     if (job < 0 || job >= 3000) return 0;
@@ -79,6 +93,13 @@ __declspec(naked) int __fastcall OriginalLevel(void*, void*, void*, int, void**)
 }
 
 int VisitorLevel(void* database, void* character, int skill, void** entry, bool casting) {
+    // The follow-up has its own WZ animation and attack data but no SP entry.
+    if (DualBlade::Installed() && skill == 4321001 && character) {
+        int level = OriginalLevel(database, nullptr, character, 4321000, nullptr);
+        void* resource = findSkill(database, skill);
+        if (entry) *entry = resource;
+        return resource && level > 0 && level <= 20 ? level : 0;
+    }
     if (!SkillBase(skill) || !LocalCharacter(character)) return -1;
     void* user = LocalUser();
     if (!Matches(user, skill)) return -1;
@@ -253,92 +274,25 @@ __declspec(naked) void Damage() {
     }
 }
 
-struct Patch {
-    DWORD address;
-    const char* expected;
-    size_t size;
-    void* target;
-    unsigned char opcode;
-    DWORD protection;
+using V83Patches::Patch;
+const Patch patches[] = {
+    {Native(0x0094E2B3), "\x8d\xbe\x88\x00\x00\x00", NormalInput, 0xE9},
+    {Native(0x0094FA28), "\xe8\x4d\x75\x01\x00", SkillKey, 0xE8},
+    {Native(0x0096754D), "\xe8\x52\xab\xae\xff", MorphGate, 0xE8},
+    {Native(0x007616F6), "\x55\x8b\xec\x51\x89\x4d\xfc", QueryLevel, 0xE9},
+    {Native(0x009675D5), "\xe8\x1c\xa1\xdf\xff", CastingLevel, 0xE8},
+    {Native(0x009678F9), "\x81\xfe\x07\x04\x00\x00", Dispatch, 0xE9},
+    {Native(0x00950F11), "\xe8\x1b\x51\xe1\xff", ChooseAction, 0xE8},
+    {Native(0x0092EE27), "\x8b\x4d\x10\x85\xc9", ActionPermission, 0xE9},
+    {Native(0x0078E6BC), "\xff\xb3\xe4\x00\x00\x00", Damage, 0xE9}
 };
 
-Patch patches[] = {
-    {Native(0x0094E2B3), "\x8d\xbe\x88\x00\x00\x00", 6, NormalInput, 0xE9, 0},
-    {Native(0x0094FA28), "\xe8\x4d\x75\x01\x00", 5, SkillKey, 0xE8, 0},
-    {Native(0x0096754D), "\xe8\x52\xab\xae\xff", 5, MorphGate, 0xE8, 0},
-    {Native(0x007616F6), "\x55\x8b\xec\x51\x89\x4d\xfc", 7, QueryLevel, 0xE9, 0},
-    {Native(0x009675D5), "\xe8\x1c\xa1\xdf\xff", 5, CastingLevel, 0xE8, 0},
-    {Native(0x009678F9), "\x81\xfe\x07\x04\x00\x00", 6, Dispatch, 0xE9, 0},
-    {Native(0x00950F11), "\xe8\x1b\x51\xe1\xff", 5, ChooseAction, 0xE8, 0},
-    {Native(0x0092EE27), "\x8b\x4d\x10\x85\xc9", 5, ActionPermission, 0xE9, 0},
-    {Native(0x0078E6BC), "\xff\xb3\xe4\x00\x00\x00", 6, Damage, 0xE9, 0}
-};
-
-bool RestoreProtection(size_t count) {
-    bool restored = true;
-    while (count) {
-        auto& patch = patches[--count];
-        DWORD ignored;
-        if (!VirtualProtect(reinterpret_cast<void*>(patch.address), patch.size, patch.protection, &ignored))
-            restored = false;
-    }
-    return restored;
-}
 }
 
 bool VisitorsMorph::Install(HMODULE module) {
     if (reinterpret_cast<DWORD>(module) != Native(0x00400000)) return false;
     if (installed) return true;
-    const auto* base = reinterpret_cast<const unsigned char*>(module);
-    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
-    if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < 0x40 || dos->e_lfanew > 0x1000) return false;
-    const auto* image = reinterpret_cast<const IMAGE_NT_HEADERS32*>(base + dos->e_lfanew);
-    if (image->Signature != IMAGE_NT_SIGNATURE || image->FileHeader.Machine != IMAGE_FILE_MACHINE_I386
-        || image->FileHeader.TimeDateStamp != 0x4B7C15C9 || image->OptionalHeader.SizeOfImage != 0xA94000) return false;
-    for (const auto& patch : patches) {
-        const auto* site = reinterpret_cast<const unsigned char*>(patch.address);
-        if (std::memcmp(site, patch.expected, patch.size)) {
-            char expected[32]{}, actual[32]{};
-            for (size_t index = 0; index < patch.size; ++index) {
-                std::snprintf(expected + index * 3, 4, "%02X ", static_cast<unsigned char>(patch.expected[index]));
-                std::snprintf(actual + index * 3, 4, "%02X ", site[index]);
-            }
-            ClientLog::Append(ClientLog::Component::Lifecycle,
-                "event=visitors_morph_install success=0 reason=signature address=%08lX expected=%s actual=%s",
-                patch.address, expected, actual);
-            return false;
-        }
-    }
-    size_t acquired = 0;
-    for (auto& patch : patches) {
-        if (!VirtualProtect(reinterpret_cast<void*>(patch.address), patch.size, PAGE_EXECUTE_READWRITE, &patch.protection)) {
-            const DWORD error = GetLastError();
-            const bool restored = RestoreProtection(acquired);
-            ClientLog::Append(ClientLog::Component::Lifecycle,
-                "event=visitors_morph_install success=0 reason=protect address=%08lX error=%lu protectionRestored=%d",
-                patch.address, error, restored);
-            return false;
-        }
-        ++acquired;
-    }
-    for (const auto& patch : patches) {
-        auto* site = reinterpret_cast<unsigned char*>(patch.address);
-        const DWORD displacement = reinterpret_cast<DWORD>(patch.target) - patch.address - 5;
-        std::memset(site, 0x90, patch.size);
-        site[0] = patch.opcode;
-        std::memcpy(site + 1, &displacement, sizeof(displacement));
-    }
-    const bool flushed = FlushInstructionCache(GetCurrentProcess(), base, image->OptionalHeader.SizeOfImage) != FALSE;
-    if (!flushed) {
-        for (const auto& patch : patches)
-            std::memcpy(reinterpret_cast<void*>(patch.address), patch.expected, patch.size);
-        const bool rollbackFlushed = FlushInstructionCache(GetCurrentProcess(), base, image->OptionalHeader.SizeOfImage) != FALSE;
-        ClientLog::Append(ClientLog::Component::Lifecycle,
-            "event=visitors_morph_install success=0 reason=flush rollbackFlushed=%d", rollbackFlushed);
-    }
-    const bool restored = RestoreProtection(acquired);
-    installed = flushed;
-    ClientLog::Append(ClientLog::Component::Lifecycle,
-        "event=visitors_morph_install version=1 success=%d patches=9 protectionRestored=%d", installed, restored);
-    return installed;
+    const bool success = V83Patches::Install(module, "visitors_morph_install", patches);
+    installed = success;
+    return success;
 }

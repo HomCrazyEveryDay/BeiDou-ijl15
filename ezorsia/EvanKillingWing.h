@@ -15,7 +15,16 @@ constexpr DWORD Address(DWORD value) { return value; }
 #endif
 constexpr int AvatarCount = AvatarActionIds::Count, DragonCount = 26, Action = 162;
 constexpr int ExtraCount = AvatarCount - Action;
-static const wchar_t* extraNames[ExtraCount] = {L"killingWing", L"fireCircle", L"Earthquake", L"lightingBolt", L"Awakening", L"stand1_floating", L"stand2_floating"};
+enum { CacheLimit = AvatarCount };
+static const wchar_t* const extraNames[] = {
+    L"killingWing", L"fireCircle", L"Earthquake", L"lightingBolt", L"Awakening",
+    L"stand1_floating", L"stand2_floating",
+    L"swingD1", L"swingD2", L"stabD1", L"tripleStab", L"flyingAssaulter",
+    L"tornadoDash", L"tornadoRush", L"tornadoDashStop", L"fatalBlow", L"slashStorm1", L"slashStorm2",
+    L"bloodyStorm", L"flashBang", L"owlDead", L"upperStab", L"chainPull", L"chainAttack",
+    L"monsterBombPrepare", L"monsterBombThrow", L"suddenRaid", L"finalCutPrepare", L"finalCut"
+};
+static_assert(sizeof(extraNames)/sizeof(*extraNames) == ExtraCount, "action name cache");
 struct ActionData { void* name; int delay, relative, duration, attackDelay; void* frames; };
 static_assert(sizeof(ActionData)==24, "native action ABI");
 static ActionData avatar[AvatarCount]{};
@@ -80,7 +89,7 @@ __declspec(naked) static void PrepareCache() {
         pushfd
         cmp ebx,162
         jl original
-        cmp ebx,169
+        cmp ebx,CacheLimit
         jge original
         push edx
         push ebx
@@ -104,7 +113,7 @@ __declspec(naked) static void UpdateCache() {
         pushfd
         cmp edi,162
         jl original
-        cmp edi,169
+        cmp edi,CacheLimit
         jge original
         push ecx
         push edx
@@ -188,14 +197,15 @@ static std::vector<Patch> BuildPatches() {
     };
     // CActionMan must load the appended action's metadata and allocate its
     // per-resource arrays too; extending name lookup alone leaves null frames.
-    bytes(0x004073A2,{0x81,0xfe,0xa2,0,0,0},{0x81,0xfe,0xa9,0,0,0});
-    bytes(0x0040ACDA,{0xbe,0xa2,0,0,0},{0xbe,0xa9,0,0,0});
-    bytes(0x0040ACFE,{0x68,0x20,0x0a,0,0},{0x68,0x90,0x0a,0,0});
-    bytes(0x0040B2A2,{0x81,0x7d,0xd0,0x60,0x1e,0,0},{0x81,0x7d,0xd0,0xb0,0x1f,0,0});
-    bytes(0x00453B2B,{0x81,0xfb,0xa2,0,0,0},{0x81,0xfb,0xa9,0,0,0});
-    bytes(0x004522F4,{0x81,0x7d,0xec,0xa2,0,0,0},{0x81,0x7d,0xec,0xa9,0,0,0});
-    bytes(0x00451010,{0x68,0xa2,0,0,0},{0x68,0xa9,0,0,0}); // dynamic per-action flags
-    bytes(0x004A60F5,{0x68,0xa2,0,0,0},{0x68,0xa9,0,0,0}); // action metadata destructor count
+    static_assert(AvatarCount < 256 && AvatarCount * 48 < 65536, "instruction immediate width");
+    bytes(0x004073A2,{0x81,0xfe,0xa2,0,0,0},{0x81,0xfe,AvatarCount,0,0,0});
+    bytes(0x0040ACDA,{0xbe,0xa2,0,0,0},{0xbe,AvatarCount,0,0,0});
+    bytes(0x0040ACFE,{0x68,0x20,0x0a,0,0},{0x68,(AvatarCount*16)&255,(AvatarCount*16)>>8,0,0});
+    bytes(0x0040B2A2,{0x81,0x7d,0xd0,0x60,0x1e,0,0},{0x81,0x7d,0xd0,(AvatarCount*48)&255,(AvatarCount*48)>>8,0,0});
+    bytes(0x00453B2B,{0x81,0xfb,0xa2,0,0,0},{0x81,0xfb,AvatarCount,0,0,0});
+    bytes(0x004522F4,{0x81,0x7d,0xec,0xa2,0,0,0},{0x81,0x7d,0xec,AvatarCount,0,0,0});
+    bytes(0x00451010,{0x68,0xa2,0,0,0},{0x68,AvatarCount,0,0,0}); // dynamic per-action flags
+    bytes(0x004A60F5,{0x68,0xa2,0,0,0},{0x68,AvatarCount,0,0,0}); // action metadata destructor count
     bytes(0x004A9CBC,{0x6a,0x15},{0x6a,0x1a}); // dragon name destructor count
     bytes(0x004FEC48,{0x6a,0x15},{0x6a,0x1a}); // dynamic dragon action cache
     for (DWORD site : {0x0092EEDC,0x0096AF58,0x0096CACE,0x0096D4E1})

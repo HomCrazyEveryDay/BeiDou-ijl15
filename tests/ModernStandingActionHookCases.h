@@ -56,6 +56,15 @@ static void CheckStandingActionRouting(void* manager) {
         Require(call(avatar,&seatFacing)==2 && seatFacing==1,"chair selects native stand1 at both render sites");
         ModernStandingActions::StandingChair()=nullptr;
         Require(call(avatar,&seatFacing)==37,"leaving chair restores native action");
+        ModernStandingActions::Movement()=[](void* who,int action)->int {
+            return who==standingAvatarSeen && action==1 ? AvatarActionIds::TornadoDash : action;
+        };
+        *bound=AvatarActionIds::Count;
+        standingNativeAction=1;
+        Require(call(avatar,&seatFacing)==AvatarActionIds::TornadoDash && seatFacing==1,"movement pose keeps native direction");
+        *bound=AvatarActionIds::NativeCount;
+        Require(call(avatar,&seatFacing)==1,"dash needs extended actions");
+        ModernStandingActions::Movement()=nullptr;
         for(int item:{1053910,1053909}) {
             std::memcpy(avatar+0x31,&item,4);
             for(int action:{2,3,4,12,162}) {

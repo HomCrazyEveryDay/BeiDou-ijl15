@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "WardrobePreview.h"
+#include "DualBladeState.h"
 #include "WardrobeInput.h"
 #include "WardrobeLayout.h"
 #include "WardrobeClip.h"
@@ -142,6 +143,11 @@ void ApplyLook(){
     refreshRings(User());
 }
 void TickNative(){WardrobeInput::PreviewScope input;reinterpret_cast<void(__thiscall*)(void*)>(0x00978906)(User());}
+int PreviewAttackCategory(const unsigned char* look,int base,int selected,int action){
+    // A preview has its own AvatarLook, independent of the local player's equipment.
+    int off=0;std::memcpy(&off,look+0x41,4);
+    return DualBlade::Installed() && DualBlade::Paired(base,off) && selected/10000==133 ? 10 : action;
+}
 void AttackNative(){
     if(*reinterpret_cast<int*>(User()+0x2b0c))return;
     // Match CSWnd::OnKey 4AD375..4AD395: riding previews cannot attack.
@@ -155,6 +161,7 @@ void AttackNative(){
     int wanted=reinterpret_cast<int(__cdecl*)(int)>(0x00460AA0)(base);
     int weapon=reinterpret_cast<int(__thiscall*)(void*,int,int*)>(0x004AD450)(selection,wanted,&action);
     if(!weapon)return;
+    action=PreviewAttackCategory(p.look,base,weapon,action);
     int type=reinterpret_cast<int(__cdecl*)(int)>(0x00460AA0)(weapon);
     // 083 CSWnd::OnKey at 4AD3BE routes bows/crossbows through DoShootAttack;
     // claw, gun and knuckle use DoMeleeAttack's native action selection.

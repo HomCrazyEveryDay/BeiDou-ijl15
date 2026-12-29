@@ -114,6 +114,11 @@ namespace ShadowPartnerDamageSync {
 void TrackServerDamage(int, int, bool, int, int) {}
 LocalResult ResolveAtNativeImpact(void*, int, int, int, int&, bool&) { return LocalResult::Unchanged; }
 }
+static int refreshes = 0;
+static void RefreshMobHpBarTimer(void* mob) {
+    Require(mob == &g_mobs[0] || mob == &g_mobs[1], "only a resolved mob can refresh");
+    ++refreshes;
+}
 #include "DamageHooksUnderTest.h"
 
 
@@ -139,6 +144,7 @@ static void ResetCase() {
     ComboTempestDamage::Reset();
     g_time = 100;
     g_positionReads = 0;
+    refreshes = 0;
     g_lookupAvailable = true;
     g_spacing = 30;
     g_displayed.clear(); g_queued.clear();
@@ -169,6 +175,7 @@ int main(int argc, char** argv) {
             && g_displayed[0].y == g_displayed[1].y, "snapshot renderer matches actual EXE for critical, MISS, rows and max damage");
     }
     ResetCase(); Receive(Packet());
+    Require(refreshes == 1 && g_positionReads == 2, "one lookup and one refresh per positive batch");
     Require(g_displayed.empty() && g_queued.empty(), "no drawing on receive or generic four-per-frame queue");
     Frame(100); Frame(100); Frame(189);
     Require(g_displayed.size() == 1, "four coalesced lines cannot draw in one frame or before 90ms");
@@ -215,6 +222,14 @@ int main(int argc, char** argv) {
     invalid = Packet(); PutInt(invalid, 18, -1); Receive(invalid);
     invalid = Packet(); invalid[15] = 2; Receive(invalid);
     Frame(100); Require(g_displayed.empty() && g_queued.empty(), "malformed batches cannot fall into generic renderer");
+    Require(!refreshes, "invalid batches do not refresh HP");
+    ResetCase(); g_mobs[0].position = nullptr; Receive(Packet());
+    Require(!refreshes, "missing coordinates do not refresh HP");
+    ResetCase();
+    auto misses = Packet();
+    for (auto offset : {10,18,23,28}) PutInt(misses,offset,0);
+    Receive(misses);
+    Require(!refreshes, "miss batch does not refresh HP");
     auto ordinary = Packet(); ordinary.resize(16); Receive(ordinary);
     Require(g_queued.size() == 1, "unmarked damage keeps its existing queue");
     ResetCase();

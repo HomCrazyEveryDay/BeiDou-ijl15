@@ -68,7 +68,33 @@ static void s_ProcessPacket(void*, void*, CInPacket* packet) {
     }
 }
 
+static unsigned short ReadUInt16LE(const unsigned char* data) {
+    return static_cast<unsigned short>(data[0] | (static_cast<unsigned short>(data[1]) << 8));
+}
+static void RefreshMobHpBarTimer(void*) {}
+namespace HardChannelUI { static void ObservePacket(const unsigned char*, unsigned long) {} }
+namespace DailyAdventure { static bool HandlePacket(const unsigned char*, unsigned long) { return false; } }
+namespace WorldEnvironment { static bool HandlePacket(const unsigned char*, unsigned long) { return false; } }
+namespace VisitorsPhase { static bool HandlePacket(const unsigned char*, unsigned long) { return false; } }
+namespace VisitorsTimerTooltip { static void ObservePacket(const unsigned char*, unsigned long) {} }
+namespace SetItemBonus { static bool HandlePacket(const unsigned char*, unsigned long) { return false; } }
+namespace EquipmentCritical { static bool HandlePacket(const unsigned char*, unsigned long) { return false; } }
+namespace HiredMerchantClock { static bool HandlePacket(const unsigned char*, unsigned long) { return false; } }
+namespace SkillPointSync { static bool HandlePacket(const unsigned char*, unsigned long) { return false; } }
+namespace EvanPursuit { static bool HandlePacket(const unsigned char*, unsigned long) { return false; } }
+namespace WardrobeWnd { static bool HandlePacket(const unsigned char*, unsigned long) { return false; } }
 namespace MineralBagWnd { static bool HandlePacket(const unsigned char*, unsigned long) { return false; } }
+namespace MixedDyeWnd { static bool HandlePacket(const unsigned char*, unsigned long) { return false; } }
+namespace MonthlyShop {
+static bool HandlePacket(const unsigned char*, unsigned long) { return false; }
+static void BeforeNativePacket(unsigned short) {}
+static void AfterShopOpen() {}
+}
+namespace WardrobePreview { struct ExternalScope { ExternalScope() {} }; }
+namespace DualBlade {
+static bool HandlePacket(const unsigned char*, unsigned long) { return false; }
+static void UpdateEffects(DWORD) {}
+}
 namespace ClientDiagnostics { static bool HandleIncoming(const unsigned char*, unsigned long) { return false; } }
 namespace AbsoluteDefenseSync {
 static bool HandlePacket(const unsigned char*, unsigned long) { return false; }

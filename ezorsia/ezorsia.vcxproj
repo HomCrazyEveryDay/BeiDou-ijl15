@@ -291,6 +291,10 @@
     <ClInclude Include="MixedDyeWindowModel.h" />
     <ClInclude Include="EvanCreation.h" />
     <ClInclude Include="EvanRuntime.h" />
+    <ClInclude Include="DualBladeRuntime.h" />
+    <ClInclude Include="DualBladeState.h" />
+    <ClInclude Include="DualBladeRules.h" />
+    <ClInclude Include="V83Patches.h" />
     <ClInclude Include="EvanPursuit.h" />
     <ClInclude Include="EvanCreationOptions.h" />
     <ClInclude Include="PrivateCleanSlateHook.h" />
@@ -442,6 +446,8 @@
     <ClCompile Include="MineralBagWnd.cpp" />
     <ClCompile Include="EvanCreation.cpp" />
     <ClCompile Include="EvanRuntime.cpp" />
+    <ClCompile Include="DualBladeRuntime.cpp" />
+    <ClCompile Include="DualBladeEffects.cpp" />
     <ClCompile Include="ProcessExitMonitor.cpp" />
     <ClCompile Include="PrivateCleanSlateHook.cpp" />
     <ClCompile Include="SecondPendantSlot.cpp" />

@@ -3,6 +3,7 @@
 #include <strsafe.h>
 #include "StackedBuffIcons.h"
 #include "BuffCountdown.h"
+#include "DualBladeState.h"
 #include "Memory.h"
 
 #include <algorithm>
@@ -17,6 +18,8 @@ namespace
 	constexpr DWORD kOpcodeUpdateHurricaneFocus = 0x1009;
 	constexpr DWORD kOpcodeUpdateCouponCountdowns = 0x100A;
 	constexpr int kBowExpert = 3120005;
+	constexpr int kThorns = 4341007;
+	constexpr DWORD kThornsExpiryToleranceMs = 250;
 	volatile LONG g_hurricaneFocusStacks = 0;
 	constexpr WORD kStackedBuffIconPacketMagic = 0xBD1C;
 	constexpr DWORD kTemporaryStatViewDrawAddr = 0x007B2BB0;
@@ -74,6 +77,7 @@ namespace
 	bool g_addIconStringDedupDisabled = false;
 	bool g_fieldActive = false;
 	std::vector<StackedBuffIcon> g_icons;
+	StackedBuffIcon g_displayedThorns;
 	std::unordered_map<DWORD, unsigned long long> g_virtualNativeNodes;
 	BYTE g_addIconStringDedupOriginal[5] = { 0x6A, 0x00, 0x83, 0xC1, 0x0C };
 	BYTE g_addIconStringDedupPatch[5] = { 0xE9, 0x6A, 0xFF, 0xFF, 0xFF };
@@ -150,6 +154,28 @@ namespace
 		return now - icon.receivedAt >= static_cast<DWORD>(icon.leftDuration);
 	}
 
+	// Thorns is a party effect. The character-bound combat snapshot, including
+	// for other jobs, owns its lifetime independently of the 0x1002 icon list.
+	StackedBuffIcon ThornsIcon(DWORD now)
+	{
+		if (!DualBlade::Installed()) return {};
+		const auto& state = DualBlade::Current();
+		const DWORD elapsed = now - state.snapshotAt;
+		if (!state.thornsRate || elapsed >= state.thornsMs) return {};
+		return { kThorns, kThorns, true, static_cast<int>(state.thornsMs - elapsed),
+			static_cast<int>(state.thornsMs), now };
+	}
+
+	bool ThornsChanged(const StackedBuffIcon& icon)
+	{
+		if (!icon.iconId || !g_displayedThorns.iconId) return icon.iconId != g_displayedThorns.iconId;
+		// Other combat snapshots carry the same expiry with small transport jitter.
+		// Compare both directions in unsigned ticks to handle GetTickCount rollover.
+		const DWORD next = icon.receivedAt + icon.leftDuration;
+		const DWORD previous = g_displayedThorns.receivedAt + g_displayedThorns.leftDuration;
+		return (std::min)(next - previous, previous - next) > kThornsExpiryToleranceMs;
+	}
+
 	std::vector<StackedBuffIcon> SnapshotIcons()
 	{
 		std::vector<StackedBuffIcon> icons;
@@ -175,6 +201,8 @@ namespace
 			focus.duration = 86400000;
 			icons.push_back(focus);
 		}
+		const auto thorns = ThornsIcon(now);
+		if (thorns.iconId) icons.push_back(thorns);
 		return icons;
 	}
 
@@ -604,6 +632,7 @@ namespace
 					{
 						// Keep ownership on failed removal so a later sync can retry instead of leaving a ghost native icon.
 						activeVirtualNodes[node] = key;
+						if (key == NativeIconKey(kNativeIconTypeSkill, kThorns)) g_nativeSyncPending = true;
 					}
 				}
 			}
@@ -732,8 +761,17 @@ namespace
 		g_syncingNativeIcons = true;
 		g_nativeSyncPending = false;
 		g_lastNativeSyncAttempt = GetTickCount();
-		const std::unordered_map<unsigned long long, int> desiredCounts = DesiredIconCounts(icons);
+		auto desiredCounts = DesiredIconCounts(icons);
+		const auto match = std::find_if(icons.begin(), icons.end(), [](const StackedBuffIcon& icon) {
+			return icon.skill && icon.iconId == kThorns;
+		});
+		const auto thorns = match == icons.end() ? StackedBuffIcon{} : *match;
+		const bool refreshThorns = ThornsChanged(thorns);
+		// Matching an existing native icon by ID alone keeps its old countdown.
+		// On renewal prune only our old node, then add the new remaining time below.
+		if (refreshThorns) desiredCounts.erase(NativeIconKey(kNativeIconTypeSkill, kThorns));
 		const int removed = PruneStackedNativeIcons(temporaryStatView, desiredCounts);
+		if (refreshThorns && !g_nativeSyncPending) g_displayedThorns = thorns;
 		std::unordered_map<unsigned long long, int> nativeCounts = CountNativeIconsByKey(temporaryStatView);
 		int coveredByNative = 0;
 		int added = 0;
@@ -940,8 +978,12 @@ namespace StackedBuffIcons
 			g_nativeSyncPending = true;
 		}
 		g_fieldActive = true;
+		// Also detect expiry while idle, outside native Draw/UpdateShadow iteration.
+		const DWORD now = GetTickCount();
+		const bool thornsChanged = !g_nativeSyncPending && ThornsChanged(ThornsIcon(now));
+		if (thornsChanged) g_nativeSyncPending = true;
 		if (g_nativeSyncPending && g_iconLockInitialized
-			&& (activating || GetTickCount() - g_lastNativeSyncAttempt >= kNativeSyncRetryInterval))
+			&& (activating || thornsChanged || now - g_lastNativeSyncAttempt >= kNativeSyncRetryInterval))
 		{
 			const DWORD view = ResolveTemporaryStatView();
 			if (view)
@@ -952,7 +994,6 @@ namespace StackedBuffIcons
 		// CUserLocal::Update also runs while idle. Remove coupons outside native
 		// Draw/UpdateShadow iteration; their native countdown only starts blinking
 		// and cannot clear a node when the server has no registered buff to cancel.
-		const DWORD now = GetTickCount();
 		if (g_iconLockInitialized && !g_syncingNativeIcons
 			&& (activating || now - g_lastCouponPruneAttempt >= kNativeSyncRetryInterval))
 		{

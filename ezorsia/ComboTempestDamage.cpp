@@ -28,7 +28,7 @@ int ReadTempestInt(const unsigned char* data) {
     return value;
 }
 
-bool CaptureTempestPosition(int objectId, int& x, int& y) {
+bool CaptureTempestPosition(int objectId, int& x, int& y, void (*refreshHpBar)(void*) = nullptr) {
     __try {
         void* pool = *reinterpret_cast<void**>(0x00BEBFA4);
         if (!pool) return false;
@@ -40,6 +40,7 @@ bool CaptureTempestPosition(int objectId, int& x, int& y) {
         using GetCoordinate = int (__thiscall*)(void*);
         x = reinterpret_cast<GetCoordinate>(0x00403CB7)(position);
         y = reinterpret_cast<GetCoordinate>(0x00403CDE)(position);
+        if (refreshHpBar) refreshHpBar(mob);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -70,21 +71,23 @@ bool RenderTempestLine(const TempestHit& hit) {
 }
 
 namespace ComboTempestDamage {
-bool HandlePacket(const unsigned char* data, unsigned long size) {
+bool HandlePacket(const unsigned char* data, unsigned long size, void (*refreshHpBar)(void*)) {
     if (!data || size < 17 || data[4] != 0x01 || data[5] != 0x10 || data[16] != 2) return false;
     // Recognized malformed packets are consumed, never sent to the legacy renderer.
     if (size < 18 || data[15] != 0) return true;
     const int count = data[17];
     if (count <= 0 || count > kTempestMaxLines || size != 18 + (count - 1) * 5) return true;
     TempestHit hit{};
+    bool positive = false;
     hit.count = count;
     hit.receivedAt = GetTickCount();
     for (int i = 0; i < count; ++i) {
         const unsigned long offset = i == 0 ? 10 : 18 + (i - 1) * 5;
         hit.lines[i] = {ReadTempestInt(data + offset), data[offset + 4] != 0};
         if (hit.lines[i].damage < 0) return true;
+        positive |= hit.lines[i].damage > 0;
     }
-    if (!CaptureTempestPosition(ReadTempestInt(data + 6), hit.x, hit.y)) return true;
+    if (!CaptureTempestPosition(ReadTempestInt(data + 6), hit.x, hit.y, positive ? refreshHpBar : nullptr)) return true;
     AcquireSRWLockExclusive(&g_tempestLock);
     hit.serial = ++g_tempestSerial;
     g_tempestHits[g_nextTempest] = hit;

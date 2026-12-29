@@ -491,9 +491,9 @@ int main(int argc,char** argv) {
     const DWORD avatarTable=*reinterpret_cast<DWORD*>(0x10406c1c);
     const DWORD dragonTable=*reinterpret_cast<DWORD*>(0x10411494);
     if(!avatarTable || !dragonTable || avatarTable==0xbec620 || dragonTable==0xbec3f8)return 21;
-    if(*reinterpret_cast<DWORD*>(0x104a8d33)!=avatarTable+169*24)return 22;
+    if(*reinterpret_cast<DWORD*>(0x104a8d33)!=avatarTable+191*24)return 22;
     if(*reinterpret_cast<DWORD*>(0x104a8dc5)!=dragonTable+26*4)return 23;
-    if(*reinterpret_cast<BYTE*>(0x10453b2d)!=169 || *reinterpret_cast<BYTE*>(0x104fec49)!=26)return 24;
+    if(*reinterpret_cast<BYTE*>(0x10453b2d)!=191 || *reinterpret_cast<BYTE*>(0x104fec49)!=26)return 24;
 
     // 2026-10-28: actual equip crashed at 40223F because floating metadata
     // copied a plain stance's direct-canvas mode. The body reference is then
@@ -507,8 +507,11 @@ int main(int argc,char** argv) {
     memcpy(reinterpret_cast<void*>(0x10412dc4),referencedFrames,sizeof(referencedFrames));
     for(int index:{2,3})
         if(NativeFrameReferenceMode(reinterpret_cast<void*>(avatarTable+index*24))!=0)return 80;
-    for(int index:{162,163,164,165,166,167,168})
+    for(int index=162;index<191;++index)
         if(NativeFrameReferenceMode(reinterpret_cast<void*>(avatarTable+index*24))!=1)return 81;
+    if (wcscmp(*reinterpret_cast<const wchar_t**>(avatarTable+169*24),L"swingD1") ||
+        wcscmp(*reinterpret_cast<const wchar_t**>(avatarTable+172*24),L"tripleStab") ||
+        wcscmp(*reinterpret_cast<const wchar_t**>(avatarTable+190*24),L"finalCut")) return 85;
     for(int index:{167,168}) {
         auto metadata=reinterpret_cast<int*>(avatarTable+index*24);
         const wchar_t* name=*reinterpret_cast<const wchar_t**>(metadata);
@@ -521,15 +524,15 @@ int main(int argc,char** argv) {
     puts("PASS native frame loader: initialized floating/Evan actions follow frame references; original stands remain direct; old crash mode reproduced and corrected");
 
     // Regression for the 2026-09-21 null-frame crash at native 00455F53:
-    // Both loader loops include Evan and the two floating stances, stopping at 169.
+    // Both loader loops include Evan, floating stances and Dual Blade, stopping at 191.
     *reinterpret_cast<BYTE*>(0x104073a8)=0xc3;
     *reinterpret_cast<BYTE*>(0x1040b2a9)=0xc3;
-    for(int index:{0,161,162,163,164,165,166,167,168,169}) {
-        if(LoadsAction(index)!=(index<169))return 35;
-        if(LoadsResource(index*48)!=(index<169))return 36;
+    for(int index=0;index<=191;++index) {
+        if(LoadsAction(index)!=(index<191))return 35;
+        if(LoadsResource(index*48)!=(index<191))return 36;
     }
-    if(*reinterpret_cast<DWORD*>(0x1040acdb)!=169 ||
-       *reinterpret_cast<DWORD*>(0x1040acff)!=169*16)return 37;
+    if(*reinterpret_cast<DWORD*>(0x1040acdb)!=191 ||
+       *reinterpret_cast<DWORD*>(0x1040acff)!=191*16)return 37;
 
     // Exercise the installed cache trampolines, both banks and destruction.
     *reinterpret_cast<BYTE*>(0x1045456f)=0xc3;
@@ -547,7 +550,7 @@ int main(int argc,char** argv) {
     if(!normal || cell!=reinterpret_cast<DWORD>(normal)+4)return 26;
     if(UpdateCells(owner+0x4f0,162,&updated)!=cell || normal!=updated)return 27;
     void* first=normal;
-    for(int action:{163,164,165,166,167,168}) {
+    for(int action=163;action<191;++action) {
         DWORD extra=PrepareCells(owner+0x4f0,action,&normal);
         if(normal==first || UpdateCells(owner+0x4f0,action,&updated)!=extra || normal!=updated)return 49;
         first=normal;
@@ -561,11 +564,11 @@ int main(int argc,char** argv) {
         if(UpdateCells(owner+0x4f0,index,&updated)!=reinterpret_cast<DWORD>(owner+0x4f0+0x298+index*4) || normal!=updated)return 31;
     }
     ResetCells(owner,0);
-    if(destroyed!=14)return 32;
+    if(destroyed!=58)return 32;
     ResetCells(owner,0);
-    if(destroyed!=14)return 33;
+    if(destroyed!=58)return 33;
     reinterpret_cast<void(__thiscall*)(void*)>(0x10450093)(owner+0x4f0+0x5dc);
-    if(destroyed!=28)return 34;
+    if(destroyed!=116)return 34;
     // Execute the new gate, including the predecessor comparison flags.
     const BYTE yes[]={0xb8,1,0,0,0,0xc3},no[]={0x31,0xc0,0xc3};
     // Run the predecessor Breath checks and actual JZ after the trampoline.
@@ -663,9 +666,9 @@ int main(int argc,char** argv) {
     if(DurationAt(22171002,6,avatar,action)!=800 ||
        DurationAt(22171002,3,avatar,action)!=650)return 20;
     auto mastery = reinterpret_cast<int(__cdecl*)(int)>(0x104e8f04);
-    for(int skill:{22111001,22141002,22140000,22171002,22181003,1121000})
+    for(int skill:{22111001,22141002,22140000,22171002,22181003,1121000,4311003,4321000,4331002,4331005,4340001,4341008})
         if(mastery(skill)!=1)return 8;
-    for(int skill:{22111000,22141001,22160000,20011000,22001001,1000,1001000,1101000})
+    for(int skill:{22111000,22141001,22160000,20011000,22001001,1000,1001000,1101000,4301001,4311002,4321001,4321003,4331004})
         if(mastery(skill)!=0)return 9;
     for(DWORD site:{0x104f06c6,0x10a0a1cd}) {
         *reinterpret_cast<BYTE*>(site+5)=0xc3;

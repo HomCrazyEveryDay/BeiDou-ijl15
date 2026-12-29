@@ -18,6 +18,7 @@
 #include "EvanMountDiagnostics.h"
 #include "EvanSpDiagnostics.h"
 #include "SkillPointSync.h"
+#include "DualBladeRuntime.h"
 #include "HiredMerchantClock.h"
 #include "EvanPursuit.h"
 #include "EquipmentCritical.h"
@@ -133,6 +134,21 @@ static bool TryReadDword(DWORD address, DWORD& out) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         out = 0;
         return false;
+    }
+}
+static void RefreshMobHpBarTimer(void* mob) {
+    if (mob == nullptr) {
+        return;
+    }
+    constexpr size_t kMobHpBarTimestampOffset = 0x4DC;
+    constexpr DWORD kMobTimeGetTimeSlot = 0x00BF060C;
+    __try {
+        DWORD clockPtr = 0;
+        const DWORD now = (TryReadDword(kMobTimeGetTimeSlot, clockPtr) && clockPtr != 0)
+            ? reinterpret_cast<DWORD(WINAPI*)()>(clockPtr)()
+            : GetTickCount();
+        *reinterpret_cast<DWORD*>(static_cast<unsigned char*>(mob) + kMobHpBarTimestampOffset) = now;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
 }
 static bool IsQueuedMobDamageExpired(const QueuedMobDamage& queued, DWORD now) {
@@ -316,6 +332,10 @@ static MobDamageRenderResult RenderQueuedMobDamage(const QueuedMobDamage& queued
         g_renderingServerMobDamage = true;
         g_ShowMobDamage(mob, nullptr, queued.damage, queued.lineIndex, renderCritical ? 1 : 0, 0);
         g_renderingServerMobDamage = false;
+        if (queued.damage > 0) {
+            // Delayed Dual Blade skills skip native 0x66B05E, so refresh CMob+0x4DC on confirmed damage.
+            RefreshMobHpBarTimer(mob);
+        }
         if (ShouldPersistMobDamageSample(queued.sequence)) {
             CrashReporter::RecordEvent(
                 "showMobDamage.render",
@@ -613,7 +633,7 @@ static bool HandleShowMobDamagePacket(CInPacket* packet) {
         if (opcode != kOpcodeShowMobDamage) {
             return false;
         }
-        if (ComboTempestDamage::HandlePacket(data, packet->DataLen)) {
+        if (ComboTempestDamage::HandlePacket(data, packet->DataLen, RefreshMobHpBarTimer)) {
             return true;
         }
         if (packet->DataLen < 16) {
@@ -797,6 +817,7 @@ static void ProcessPacketBody(void* pThis, void* edx, CInPacket* packet) {
     if (shopOpcode) MonthlyShop::BeforeNativePacket(shopOpcode);
     if (packet && HiredMerchantClock::HandlePacket(
         reinterpret_cast<const unsigned char*>(packet->Data), packet->DataLen)) return;
+    if (packet && DualBlade::HandlePacket(reinterpret_cast<const unsigned char*>(packet->Data), packet->DataLen)) return;
     if (packet && SkillPointSync::HandlePacket(
         reinterpret_cast<const unsigned char*>(packet->Data), packet->DataLen)) return;
     if (packet && EvanPursuit::HandlePacket(
@@ -895,6 +916,7 @@ void HookHpMpAlertRecv(bool enable) {
         ComboTempestDamage::Reset();
         EvanPursuit::Reset();
         SkillPointSync::Reset();
+        DualBlade::Reset();
         ShadowPartnerDamageSync::Reset();
         AbsoluteDefenseSync::Reset();
         ResetBossVenomVisualTargets();
@@ -913,6 +935,7 @@ void HookHpMpAlertRecv(bool enable) {
 
 void UpdateQueuedMobDamageDisplay() {
     ComboTempestDamage::Update();
+    DualBlade::UpdateEffects(GetTickCount());
     ShadowPartnerDamageSync::Update();
     if (!g_mobDamageQueueLockInitialized) {
         return;
@@ -1004,6 +1027,7 @@ void OnMobDamageFieldInit() {
 }
 
 void OnMobDamageFieldDispose() {
+    DualBlade::ClearEffects();
     EvanPursuit::Reset();
     ComboTempestDamage::Reset();
     HurricaneDamageSync::Reset();

@@ -33,17 +33,7 @@ const wchar_t* EquipmentFolder(int itemId) {
 }
 
 HRESULT ResourceValue(BSTR path, VARIANT* value) {
-    __try {
-        void* manager = *reinterpret_cast<void**>(Native(0x00BF14E8));
-        if (!manager) return E_POINTER;
-        VARIANT missing{};
-        missing.vt = VT_ERROR;
-        missing.scode = DISP_E_PARAMNOTFOUND;
-        using GetObject = HRESULT(__stdcall*)(void*, BSTR, VARIANT, VARIANT, VARIANT*);
-        const auto methods = *reinterpret_cast<void***>(manager);
-        return reinterpret_cast<GetObject>(methods[7])(manager, path, missing, missing, value);
-    }
-    __except (EXCEPTION_EXECUTE_HANDLER) { return E_UNEXPECTED; }
+    return ResourceVariant::ReadObject(Native(0x00BF14E8), path, value);
 }
 
 int Category(int itemId) {

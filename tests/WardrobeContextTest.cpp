@@ -154,6 +154,20 @@ int main(){
     auto region=VirtualAlloc(reinterpret_cast<void*>(0x30be0000),0x10000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
     assert(region==reinterpret_cast<void*>(0x30be0000));
     HeldMovementAcrossFieldChange();
+    unsigned char look[0x1c5]{};
+    const int katara=1342000;
+    std::memcpy(look+0x41,&katara,4);
+    assert(!DualBlade::Installed());
+    assert(PreviewAttackCategory(look,1332063,1332000,1)==1);
+    DualBlade::detail::RuntimeReady().store(true);
+    for(int off : {1092000,1342000,1342025,1342033,0}){
+        std::memcpy(look+0x41,&off,4);
+        int expected=(off==1342000 || off==1342033)?10:1;
+        assert(PreviewAttackCategory(look,1332063,1332000,1)==expected);
+        assert(PreviewAttackCategory(look,1332063,1302000,2)==2);
+        assert(PreviewAttackCategory(look,1472061,1332000,3)==3);
+    }
+    DualBlade::detail::RuntimeReady().store(false);
     p.thread=GetCurrentThreadId();p.space[1]=0x3000;p.user[1]=0x4000;
     SpaceGlobal()=reinterpret_cast<void*>(0x1000);UserGlobal()=reinterpret_cast<void*>(0x2000);
     NativeCall(&NestedFieldCallback);

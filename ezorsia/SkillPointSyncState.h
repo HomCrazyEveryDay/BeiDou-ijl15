@@ -1,11 +1,13 @@
 #pragma once
+#include "DualBladeRules.h"
 #include <cstddef>
 #include <cstdint>
 
 namespace SkillPointSync {
 inline unsigned Read16(const unsigned char* p) { return p[0] | (unsigned(p[1]) << 8); }
 inline unsigned Read32(const unsigned char* p) { return Read16(p) | (Read16(p + 2) << 16); }
-inline int Stage(int job) {
+inline int BudgetStage(int job) {
+    if (DualBlade::Job(job)) return DualBlade::BudgetStage(job);
     if (job == 2200) return 1;
     if (job >= 2210 && job <= 2218) return job - 2208;
     const int family = job / 100;
@@ -50,11 +52,11 @@ struct State {
         const bool evan = job == 2200 || (job >= 2210 && job <= 2218);
         const unsigned count = evan ? 10 : 4, width = evan ? 4 : 2;
         if (size != 13 + count * width || data[6] != (evan ? 2 : 1) || !character || Read32(data + 7) != character
-                || Read16(data + 11) != job || !Stage(job)) return true;
+                || Read16(data + 11) != job || !BudgetStage(job)) return true;
         unsigned previous = evan ? 0x7fffffff : 0x7fff;
         for (unsigned i = 0; i < count; ++i) {
             const unsigned value = evan ? Read32(data + 13 + i * width) : Read16(data + 13 + i * width);
-            if (value > previous || (i >= unsigned(Stage(job)) && value)) return true;
+            if (value > previous || (i >= unsigned(BudgetStage(job)) && value)) return true;
             available[i] = value;
             previous = value;
         }
@@ -63,7 +65,7 @@ struct State {
     }
 
     int ForStage(int stage, int fallback) const {
-        return ready && stage > 0 && stage <= Stage(job) ? int(available[stage - 1]) : fallback;
+        return ready && stage > 0 && stage <= BudgetStage(job) ? int(available[stage - 1]) : fallback;
     }
 };
 }

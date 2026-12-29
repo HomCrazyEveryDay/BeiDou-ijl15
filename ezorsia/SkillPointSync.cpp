@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "SkillPointSync.h"
 #include "SkillPointSyncState.h"
+#include "DualBladeState.h"
 #include "ClientLog.h"
 #include <cstring>
 
@@ -30,7 +31,11 @@ int __stdcall WindowAllowance(const unsigned char* window, int original) {
     const auto tab = *reinterpret_cast<const unsigned char* const*>(window + 0x5b8);
     const int stage = tab ? *reinterpret_cast<const int*>(tab + 0x3c) : 0;
     AcquireSRWLockShared(&stateLock);
-    const int result = state.ForStage(stage, static_cast<short>(original));
+    // Tabs: novice, thief, recruit, acolyte, specialist, lord, master.
+    const bool dual = DualBlade::UsesBladePages(state.job, state.character);
+    const int budget = dual && stage > 0 ? DualBlade::ResetGroup(stage - 1) + 1
+        : DualBlade::Job(state.job) ? 0 : stage;
+    const int result = state.ForStage(budget, static_cast<short>(original));
     ReleaseSRWLockShared(&stateLock);
     return result;
 }
@@ -78,7 +83,9 @@ __declspec(naked) void EvanClickAllowance() {
 
 int __stdcall SkillAllowance(int skillId) {
     AcquireSRWLockShared(&stateLock);
-    const int result = state.ForStage(SkillPointSync::Stage(skillId / 10000), -1);
+    const int job = skillId / 10000;
+    const int result = DualBlade::Job(job) && !DualBlade::Installed()
+        ? -1 : state.ForStage(SkillPointSync::BudgetStage(job), -1);
     ReleaseSRWLockShared(&stateLock);
     return result;
 }

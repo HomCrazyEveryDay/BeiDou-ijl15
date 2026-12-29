@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include "DualBladeState.h"
 
 namespace EquipmentCritical {
 // One atomic snapshot; probability and damage always come from the same packet.
@@ -7,7 +8,14 @@ inline std::atomic<unsigned>& Snapshot() {
     static std::atomic<unsigned> value{0};
     return value;
 }
-inline bool Active() { return Snapshot().load() != 0; }
+inline const DualBlade::State& TimedBuffs() {
+    static const DualBlade::State inactive{};
+    if (!DualBlade::Installed()) return inactive;
+    auto& state = DualBlade::Current();
+    if (state.thornsMs) state.ExpireTimed(GetTickCount());
+    return state;
+}
+inline bool Active() { return Snapshot().load() != 0 || TimedBuffs().thornsRate != 0; }
 inline void Reset() { Snapshot().store(0); }
 
 inline bool HandlePacket(const unsigned char* data, unsigned long size) {
@@ -22,7 +30,14 @@ inline bool HandlePacket(const unsigned char* data, unsigned long size) {
 }
 
 inline unsigned Footer(int count, const int* critical, unsigned original) {
-    if (!Active() || count < 1 || count > 15) return original;
+    // A dagger can crit from Sharp Eyes alone. The blade server needs that
+    // native bit even without any equipment or Thorns, including on Bomb.
+    if (count < 1 || count > 15) return original;
+    if (!Active()) {
+        const auto& blade = DualBlade::Current();
+        if (!DualBlade::Installed() || !(DualBlade::Job(blade.identity.job) || blade.IsBladeRogue()))
+            return original;
+    }
     unsigned result = 0xcc010000;
     for (int i = 0; i < count; ++i) if (critical[i]) result |= 1u << i;
     return result;
@@ -30,22 +45,37 @@ inline unsigned Footer(int count, const int* critical, unsigned original) {
 
 // Native physical damage stores a total percentage; magic stores a legacy
 // value that subtracts 100 (<=200) or 200 (>200) at the critical branch.
-inline void Add(int& probability, int& damage, bool magic) {
+constexpr int MagicBonus(int encoded) { return encoded - (encoded > 200 ? 200 : 100); }
+constexpr int MagicDamage(int bonus) { return bonus + (bonus <= 100 ? 100 : 200); }
+
+// Report whether this calculation supplied a source of critical chance.
+// The physical gate must use the same timed and equipment snapshot as Add.
+inline bool Add(int& probability, int& damage, bool magic) {
+    const auto& thorns = TimedBuffs();
+    if (thorns.thornsRate > 0) {
+        probability = (std::max)(probability, thorns.thornsRate);
+        if (magic) {
+            // Compare actual bonuses, then put the chosen one back in the
+            // native magic representation. 250 encodes +50, not +150.
+            damage = MagicDamage((std::max)(MagicBonus(damage), thorns.thornsDamage - 100));
+        } else {
+            damage = (std::max)(damage, thorns.thornsDamage);
+        }
+    }
     const unsigned bonus = Snapshot().load();
-    if (!bonus) return;
+    if (!bonus) return thorns.thornsRate > 0;
     const int addedProbability = bonus & 0xff;
     const int addedDamage = bonus >> 8;
     probability = probability > 100 - addedProbability ? 100 : probability + addedProbability;
-    if (probability <= 0) return; // damage-only equipment cannot grant critical chance
+    if (probability <= 0) return false; // damage-only equipment cannot grant critical chance
     if (!magic) {
         if (damage <= 100) damage = 150;
         damage += addedDamage;
     } else {
-        int extra = damage > 200 ? damage - 200 : damage - 100;
-        if (damage <= 100) extra = 50;
-        extra += addedDamage;
-        damage = extra <= 100 ? extra + 100 : extra + 200;
+        const int extra = damage <= 100 ? 50 : MagicBonus(damage);
+        damage = MagicDamage(extra + addedDamage);
     }
+    return addedProbability > 0 || thorns.thornsRate > 0;
 }
 
 bool Install();

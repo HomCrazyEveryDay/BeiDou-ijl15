@@ -15,9 +15,8 @@ const DWORD meleeReturn = Native(0x00952B3D);
 bool installed = false;
 
 void __stdcall Physical(int* frame) {
-    EquipmentCritical::Add(frame[-0x40 / 4], frame[-0x34 / 4], false);
     // The original physical gate recognizes only skill/buff sources.
-    if ((EquipmentCritical::Snapshot().load() & 0xff) != 0) frame[-0x80 / 4] = 1;
+    if (EquipmentCritical::Add(frame[-0x40 / 4], frame[-0x34 / 4], false)) frame[-0x80 / 4] = 1;
 }
 void __stdcall Magic(int* frame) {
     EquipmentCritical::Add(frame[0x0c / 4], frame[-0x24 / 4], true);

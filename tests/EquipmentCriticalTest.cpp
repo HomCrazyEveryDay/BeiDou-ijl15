@@ -115,6 +115,40 @@ int main(int argc, char** argv) {
             Require(actual==expected,"damage addition preserves magic threshold encoding");
         }
     }
+    {
+        auto& blade=DualBlade::Current();
+        blade.thornsRate=35;
+        blade.thornsDamage=250;
+        Update(0,0);
+        int rate=0,amount=0;
+        Require(!EquipmentCritical::Add(rate,amount,false) && !rate && !amount && !EquipmentCritical::Active(),
+            "failed blade install cannot activate thorns");
+        DualBlade::detail::RuntimeReady().store(true);
+        blade.snapshotAt=GetTickCount()-1000;
+        blade.thornsMs=500;
+        int storage[256]{};int* frame=storage+128;
+        Run(0x1078e367,frame);
+        Require(!frame[-0x80/4] && !blade.thornsRate && !EquipmentCritical::Active(),
+            "expired thorns cannot enable physical criticals");
+    }
+    for (bool magic : {false,true}) {
+        auto& blade = DualBlade::Current();
+        blade.thornsRate=17;
+        blade.thornsDamage=175;
+        Update(0,0);
+        int rate=0,amount=0;
+        EquipmentCritical::Add(rate,amount,magic);
+        Require(rate==17 && amount==175 && EquipmentCritical::Active(),"party Thorns on both damage paths");
+        rate=20;amount=magic?280:180;
+        Update(5,10);
+        EquipmentCritical::Add(rate,amount,magic);
+        Require(rate==25 && amount==190,"use the stronger source before equipment");
+        blade.thornsRate=35;blade.thornsDamage=250;
+        rate=15;amount=magic?250:150;
+        EquipmentCritical::Add(rate,amount,magic);
+        Require(rate==40 && amount==(magic?360:260),"full Thorns and equipment use the native encoding");
+        blade.ClearCombat();
+    }
     Update(0,10);int chance=0,damage=0;EquipmentCritical::Add(chance,damage,false);
     Require(chance==0 && damage==0,"damage-only gear cannot create chance");
     Update(5);
@@ -129,6 +163,21 @@ int main(int argc, char** argv) {
         }
     }
     Update(0);Require(Run(0x10952b36,frame,target)==0x12345678,"unequip restores native footer");
+    DualBlade::Current().identity.job=434;
+    Require(Run(0x10952b36,frame,target)==0xcc017fff,"dagger keeps native Sharp Eyes decisions with no gear");
+    DualBlade::Current().identity.job=400;
+    DualBlade::Current().identity.character=91;
+    Require(Run(0x10952b36,frame,target)==0x12345678,"ordinary rogue stays native");
+    DualBlade::Current().branch=true;
+    Require(Run(0x10952b36,frame,target)==0xcc017fff,"first-job blade retains Sharp Eyes critical flags");
+    DualBlade::Current().identity.character=0;
+    Require(Run(0x10952b36,frame,target)==0x12345678,"a stale flag without a character is ignored");
+    DualBlade::Current().identity.character=91;
+    DualBlade::Current().identity.job=0;
+    Require(Run(0x10952b36,frame,target)==0x12345678,"novice does not use combat jobs");
+    DualBlade::Current().identity.job=422;
+    Require(Run(0x10952b36,frame,target)==0x12345678,"legacy dagger job stays native");
+    DualBlade::Current()={};
     for(int size=6;size<=11;++size) {
         Update(5);
         unsigned char bad[11]{0,0,0,0,0x10,0x10,2,101,0xff,0xff,0};

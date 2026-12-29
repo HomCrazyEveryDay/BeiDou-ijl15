@@ -7,6 +7,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include "../ezorsia/DualBladeState.h"
 
 ULONGLONG g_now = 5000;
 DWORD TestTickCount() { return static_cast<DWORD>(g_now); }
@@ -115,6 +116,8 @@ void SendFocus(BYTE stacks) {
     Require(StackedBuffIcons::HandlePacket(&packet), "focus packet is consumed");
 }
 void ResetCase() {
+    DualBlade::Current() = {};
+    DualBlade::detail::RuntimeReady().store(false);
     for (auto* node : g_nodes) delete node;
     g_nodes.clear();
     memset(g_context, 0, sizeof(g_context));
@@ -272,6 +275,137 @@ void SendCouponIcons(std::initializer_list<std::pair<int, int>> coupons) {
     CInPacket packet{};
     packet.Data = data.data(); packet.DataLen = static_cast<unsigned>(data.size());
     Require(StackedBuffIcons::HandlePacket(&packet), "coupon display uses the existing complete icon packet");
+}
+
+// Use the same character-bound 0x1019 decoder as the combat code. A local
+// cast attempt alone must never create an icon.
+void SendThorns(unsigned ms, unsigned id = 91) {
+    const auto& identity = DualBlade::Current().identity;
+    BYTE data[38]{0, 0, 0, 0, 0x19, 0x10, 1, 1};
+    std::memcpy(data + 8, &id, 4);
+    std::memcpy(data + 12, &identity.job, 2);
+    data[14] = identity.job == 434;
+    data[17] = data[18] = 100;
+    if (ms) {
+        data[20] = data[14] ? 34 : 17;
+        data[21] = data[14] ? 245 : 172;
+        data[29] = 1;
+        std::memcpy(data + 34, &ms, 4);
+    }
+    Require(DualBlade::Current().Receive(data, ms ? 38 : 30, TestTickCount()), "blade snapshot consumed");
+    StackedBuffIcons::OnFieldUpdate();
+}
+
+void TestThornsIcon() {
+    constexpr int thorns = 4341007;
+    ResetCase();
+    DualBlade::detail::RuntimeReady().store(true);
+    auto& local = DualBlade::Current();
+    local.identity.character = 91;
+    local.identity.job = 434;
+    StackedBuffIcons::OnFieldUpdate();
+    SendThorns(120000, 92);
+    SendThorns(120001);
+    Require(!CountIcon(thorns), "foreign and invalid timers do not grant Thorns");
+    g_now += 1000;
+    SendThorns(120000);
+    Require(CountIcon(thorns) == 1 && g_nodes.back()->entry[0x38 / 4] == 120000,
+        "self cast gets one native skill icon with the confirmed time");
+    const int draws = g_draws;
+    g_now += 3000;
+    SendThorns(117025);
+    Require(g_draws == draws, "unrelated snapshots and network jitter do not restart the icon");
+    TryCallNativeAddIcon(TestView(), 2, 3121002, 120000);
+    SendCoupons({{5211060, 7200000}});
+    SendCouponIcons({{5211060, 7200000}});
+    Require(CountIcon(thorns) == 1 && CountIcon(3121002) == 1 && CountIcon(5211060, 1) == 1,
+        "ordinary buffs and full coupon snapshots coexist with Thorns");
+    g_now += 20000;
+    SendThorns(119935);
+    Require(CountIcon(thorns) == 1 && g_nodes.back()->entry[0x20 / 4] == thorns
+        && g_nodes.back()->entry[0x38 / 4] == 119935, "a recast updates only the Thorns timer");
+    g_now += 100000;
+    StackedBuffIcons::OnFieldUpdate();
+    Require(CountIcon(thorns) == 1, "renewed icon outlives the original cast");
+    g_now += 1000;
+    SendThorns(0);
+    Require(!CountIcon(thorns) && CountIcon(3121002) == 1 && CountIcon(5211060, 1) == 1,
+        "cancellation removes only Thorns");
+}
+
+void TestPartyThornsIcon() {
+    constexpr int thorns = 4341007;
+    ResetCase();
+    g_now = 0xfffffff0ULL;
+    auto& local = DualBlade::Current();
+    local.identity.character = 91;
+    local.identity.job = 312;
+    SendThorns(60000);
+    Require(!CountIcon(thorns), "uninstalled runtime cannot contribute icons");
+    DualBlade::detail::RuntimeReady().store(true);
+    Word(kWvsContextPtr) = 0;
+    SendThorns(60000);
+    g_now += 1500;
+    Word(kWvsContextPtr) = reinterpret_cast<DWORD>(g_context);
+    StackedBuffIcons::OnFieldUpdate();
+    Require(!local.IsBlade() && CountIcon(thorns) == 1 && g_nodes.back()->entry[0x38 / 4] == 58500,
+        "non-blade ally binds late using only time left, even across tick rollover");
+    SendFocus(3);
+    StackedBuffIcons::OnFieldDispose();
+    StackedBuffIcons::OnFieldInit();
+    g_now += 1000;
+    StackedBuffIcons::OnFieldUpdate();
+    Require(CountIcon(thorns) == 1 && !CountIcon(kBowExpert), "only persistent effects survive map change");
+    g_now += 57499;
+    StackedBuffIcons::OnFieldUpdate();
+    Require(CountIcon(thorns) == 1, "visible through last active millisecond");
+    g_now += 1;
+    StackedBuffIcons::OnFieldUpdate();
+    Require(!CountIcon(thorns), "idle expiry does not depend on an attack or a server clear packet");
+    g_now += 1000;
+    SendThorns(50000);
+    Require(CountIcon(thorns) == 1, "channel restore repaints the remaining timer");
+    BYTE login[89]{};
+    login[4] = 0x7d; login[11] = 1; login[35] = 92; login[87] = 100;
+    std::memset(login + 26, 0xff, 8);
+    local.Receive(login, sizeof(login), TestTickCount());
+    g_now += 1000;
+    SendThorns(40000, 91);
+    Require(!CountIcon(thorns), "changing characters clears old Thorns and ignores late packets");
+}
+
+void TestThornsRetry() {
+    constexpr int thorns = 4341007;
+    ResetCase();
+    DualBlade::detail::RuntimeReady().store(true);
+    auto& local = DualBlade::Current();
+    local.identity.character = 91;
+    local.identity.job = 434;
+    StackedBuffIcons::OnFieldUpdate();
+    g_canAdd = false;
+    SendThorns(60000);
+    Require(g_nativeSyncPending && !CountIcon(thorns), "unavailable native add defers confirmed Thorns");
+    g_canAdd = true;
+    g_now += kNativeSyncRetryInterval;
+    StackedBuffIcons::OnFieldUpdate();
+    Require(CountIcon(thorns) == 1 && g_nodes.back()->entry[0x38 / 4] == 60000 - kNativeSyncRetryInterval,
+        "retry does not give extra time");
+    g_now += 2000;
+    g_canRemove = false;
+    SendThorns(120000);
+    Require(g_nativeSyncPending && CountIcon(thorns) == 1, "failed renewal cannot duplicate the icon");
+    g_canRemove = true;
+    g_now += kNativeSyncRetryInterval;
+    StackedBuffIcons::OnFieldUpdate();
+    Require(!g_nativeSyncPending && CountIcon(thorns) == 1
+        && g_nodes.back()->entry[0x38 / 4] == 120000 - kNativeSyncRetryInterval, "renewal recovers");
+    g_canRemove = false;
+    SendThorns(0);
+    Require(g_nativeSyncPending && CountIcon(thorns) == 1, "failed removal retains ownership");
+    g_canRemove = true;
+    g_now += kNativeSyncRetryInterval;
+    StackedBuffIcons::OnFieldUpdate();
+    Require(!g_nativeSyncPending && !CountIcon(thorns), "canceled icon disappears on retry");
 }
 
 void RemoveNativeItemIcon(int id) {
@@ -448,6 +582,9 @@ int main() {
     TestMapTransition();
     TestFirstLoginAndDeferredSync();
     TestRelogSnapshotAndCouponDispatch();
+    TestThornsIcon();
+    TestPartyThornsIcon();
+    TestThornsRetry();
     TestIdleCouponExpiry();
     TestCashShopCouponExpiry();
     TestCouponRenewalAndLongLifetimes();
@@ -456,5 +593,5 @@ int main() {
     ResetCase();
     DeleteCriticalSection(&g_iconLock);
     VirtualFree(reinterpret_cast<void*>(page), 0, MEM_RELEASE);
-    std::puts("PASS: focus transitions, coupon idle/cash-shop expiry, renewal, native cleanup recovery and 64-bit lifetimes");
+    std::puts("PASS: Thorns self/party/refresh/expiry, focus transitions, coupon expiry, cleanup recovery and 64-bit lifetimes");
 }

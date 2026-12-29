@@ -6,6 +6,7 @@
 #include <vector>
 #include "../ezorsia/SkillPointSync.h"
 #include "../ezorsia/SkillPointSyncState.h"
+#include "../ezorsia/DualBladeState.h"
 #include "../ezorsia/ClientLog.h"
 
 void ClientLog::Append(Component, const char*, ...) {}
@@ -181,6 +182,26 @@ int main() {
     *reinterpret_cast<int*>(skill)=21000000;assert(InvokeClick(skill)==200);
     Reset();*reinterpret_cast<int*>(skill)=21120004;assert(InvokeClick(skill)==100);
     assert(InvokeDisplay(0x8ac412,window)==576);
+    auto bladeLogin=Login(60,434), bladePoints=Snapshot(60,434);
+    HandlePacket(bladeLogin.data(),static_cast<unsigned long>(bladeLogin.size()));
+    HandlePacket(bladePoints.data(),static_cast<unsigned long>(bladePoints.size()));
+    *reinterpret_cast<int*>(tab+0x3c)=3;
+    assert(InvokeDisplay(0x8ac412,window)==576);
+    DualBlade::detail::RuntimeReady().store(true);
+    const int expectedBlade[]={576,576,515,515,394,243};
+    for(int page=0;page<6;++page) {
+        *reinterpret_cast<int*>(tab+0x3c)=page+1;
+        assert(InvokeDisplay(0x8ac412,window)==expectedBlade[page]);
+        assert(InvokeDisplay(0x8ad866,window)==expectedBlade[page]);
+        assert(DualBlade::ResetPage(DualBlade::ResetJob(page))==page);
+        assert(BudgetStage(DualBlade::ResetJob(page))==DualBlade::ResetGroup(page)+1);
+    }
+    auto& first=DualBlade::Current();
+    first.identity.job=400;first.identity.character=60;
+    assert(!DualBlade::UsesBladePages(400,60));
+    first.branch=true;
+    assert(DualBlade::UsesBladePages(400,60) && !DualBlade::UsesBladePages(400,61));
+    first={};
     auto evanLogin=Login(936,2216);
     HandlePacket(evanLogin.data(),static_cast<unsigned long>(evanLogin.size()));
     for (unsigned value : {0u,1u,255u,256u,285u,550u,65536u}) {

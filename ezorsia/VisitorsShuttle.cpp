@@ -194,6 +194,7 @@ int VisitorsShuttle::SkillForJob(int job, int vehicle) {
     case 220: case 221: case 222: case 230: case 231: case 232:
     case 300: case 310: case 311: case 312: case 320: case 321: case 322:
     case 400: case 410: case 411: case 412: case 420: case 421: case 422:
+    case 430: case 431: case 432: case 433: case 434:
     case 500: case 510: case 511: case 512: case 520: case 521: case 522:
     case 800: case 900: case 910: return baseSkill;
     case 1000: case 1100: case 1110: case 1111: case 1112:

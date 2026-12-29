@@ -48,6 +48,8 @@
 #include "MonthlyShop.h"
 #include "EvanCreation.h"
 #include "EvanRuntime.h"
+#include "DualBladeRuntime.h"
+#include "ModernStandingActions.h"
 #include "MountRopeAlignment.h"
 #include "CrashReporter.h"
 #include "ResourceLookupDiagnostics.h"
@@ -1236,6 +1238,11 @@ namespace
 		ClientLog::Append(ClientLog::Component::Lifecycle, "event=evan_runtime_install success=%d mountDiagnostics=packet-v1", evanRuntimeReady);
 		if (!evanRuntimeReady) {
 			MessageBoxA(nullptr, "Evan skill hooks do not match this v83 client.", "BeiDou", MB_OK | MB_ICONERROR);
+		}
+		if (!evanRuntimeReady || !DualBlade::Install(GetModuleHandleW(nullptr))) {
+			ClientLog::Emergency("dual_blade_install failed, branch features disabled");
+		} else {
+			ModernStandingActions::Movement() = DualBlade::TornadoPose;
 		}
 		Hook_lpfn_NextLevel(true);
 		if (!HookSaveGlobal(true) || !PetPotionSettings::Install(GetModuleHandleW(nullptr))) {
