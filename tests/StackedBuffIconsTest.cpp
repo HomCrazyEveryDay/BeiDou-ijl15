@@ -136,6 +136,32 @@ void ResetCase() {
     StackedBuffIcons::OnFieldInit();
 }
 
+void TestEnrageCountdownOnNativeRebuild() {
+    constexpr int enrage = 1121010;
+    ResetCase();
+    g_now = 0xfffffff0ULL;
+    StackedBuffIcons::OnFieldUpdate();
+    // Rage carries the total attack. Enrage has 120s left at the last snapshot.
+    TryCallNativeAddIcon(TestView(), kNativeIconTypeSkill, 1101006, 240000);
+    ReplaceIcons({{enrage, enrage, true, 120000, 240000, TestTickCount()}});
+    Require(CountIcon(enrage) == 1, "Enrage is present beside Rage");
+
+    // A native stat update removes the zero-mask supplemental icon and redraws.
+    for (int elapsed : {1000, 30000, 119999, 120000}) {
+        g_now = 0xfffffff0ULL + elapsed;
+        const auto nodes = SnapshotNativeIconNodes(TestView(), kNativeIconTypeSkill, enrage);
+        Require(nodes.size() == 1 && TryRemoveNativeNode(TestView(), *nodes.begin()), "remove old Enrage");
+        NativeDrawHook(TestView(), nullptr);
+        if (elapsed < 120000) {
+            Require(CountIcon(enrage) == 1 && g_nodes.back()->entry[0x38 / 4] == 120000 - elapsed,
+                "rebuilding Enrage preserves the deadline across repeated draws and tick rollover");
+        } else {
+            Require(!CountIcon(enrage), "expired Enrage is never restored");
+        }
+        Require(CountIcon(1101006) == 1, "Rage remains intact");
+    }
+}
+
 void TestMapTransition() {
     ResetCase();
     StackedBuffIcons::OnFieldUpdate();
@@ -579,6 +605,7 @@ int main() {
     InitializeCriticalSection(&g_iconLock);
     g_iconLockInitialized = true;
     g_nativeDraw = TestNativeDraw;
+    TestEnrageCountdownOnNativeRebuild();
     TestMapTransition();
     TestFirstLoginAndDeferredSync();
     TestRelogSnapshotAndCouponDispatch();

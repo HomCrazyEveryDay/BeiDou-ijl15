@@ -193,6 +193,17 @@ namespace
 			g_icons.end());
 		icons = g_icons;
 		LeaveCriticalSection(&g_iconLock);
+
+		// Native AddIcon may discard supplemental icons on any unrelated buff.
+		// Age only the copy: retries must keep the packet's original time base.
+		// Coupons use their own 64-bit expiry, including permanent/long-lived cards.
+		for (auto& icon : icons)
+		{
+			if (icon.leftDuration <= 0 || (!icon.skill && (icon.iconId / 1000 == 5211 || icon.iconId / 1000 == 5360)))
+				continue;
+			icon.leftDuration -= static_cast<int>(now - icon.receivedAt);
+			icon.receivedAt = now;
+		}
 		if (InterlockedCompareExchange(&g_hurricaneFocusStacks, 0, 0) > 0) {
 			StackedBuffIcon focus{};
 			focus.sourceId = kBowExpert;
