@@ -35,6 +35,7 @@
 #include "EvanSpReset.h"
 #include "HiredMerchantClock.h"
 #include "SelectCharMacFix.h"
+#include "NumpadPickupFix.h"
 #include "MovementKeyHook.h"
 #include "NpcShopCurrency.h"
 #include "PrivateCleanSlateHook.h"
@@ -1285,6 +1286,9 @@ namespace
 		InstallScriptedResetItemRedirect();
 		InstallApResetStatLimits();
 		InstallEvanApResetBudget();
+		if (!NumpadPickupFix::Install(GetModuleHandleW(nullptr))) {
+			ClientLog::Append(ClientLog::Component::Lifecycle, "numpad_pickup_fix_install_failed");
+		}
 		if (Client::enableMovementKeyRebind) {
 			MovementKeyHook::Hook(true);
 			Client::MovementKeyRebind();

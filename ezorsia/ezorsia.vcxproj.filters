@@ -7,6 +7,7 @@
     <ClInclude Include="ModernSetEffects.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="ModernStandingActions.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="DualBladeRules.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="NumpadPickupFix.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="V83Patches.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="DualBladeRuntime.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="DualBladeState.h"><Filter>Header Files</Filter></ClInclude>
