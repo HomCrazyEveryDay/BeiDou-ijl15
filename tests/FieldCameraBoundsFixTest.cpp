@@ -152,17 +152,137 @@ static void Exercise(bool present, bool field, RECT rect) {
             && observedOption.vt == VT_I4 && observedOption.lVal == 1, "native clamp VARIANT arguments unchanged");
     }
 }
+
+// Run the EXE's end-of-member initialization and the camera shake gate/math.
+// Keep the clock, RNG and camera deterministic, without opening a game window.
+struct Shake {
+    double amplitude;
+    DWORD start, end;
+    double decay;
+};
+struct Display {
+    DWORD previous[0x190 / 4];
+    Shake shake;
+    DWORD canary;
+};
+static_assert(offsetof(Display, shake) == 0x190 && offsetof(Display, canary) == 0x1a8);
+static Display display;
+static DWORD tick, randomValue, randomCalls;
+static int dxSample, dySample;
+static DWORD constructorBlock, updateBlock;
+static DWORD __fastcall RandomSample(void*) {
+    ++randomCalls;
+    return randomValue;
+}
+__declspec(naked) static void ReadMotion() {
+    __asm {
+        mov eax, [ebp-1ch]
+        mov dxSample, eax
+        mov eax, [ebp-18h]
+        mov dySample, eax
+        ret
+    }
+}
+__declspec(naked) static void InitDisplay() {
+    __asm {
+        push ebx
+        push esi
+        push edi
+        mov esi, offset display
+        xor edi, edi
+        call dword ptr [constructorBlock]
+        pop edi
+        pop esi
+        pop ebx
+        ret
+    }
+}
+__declspec(naked) static void UpdateDisplay() {
+    __asm {
+        push ebp
+        mov ebp, esp
+        sub esp, 44h
+        push ebx
+        push esi
+        push edi
+        mov ebx, offset display
+        mov eax, tick
+        call dword ptr [updateBlock]
+        pop edi
+        pop esi
+        pop ebx
+        leave
+        ret
+    }
+}
+static void PrepareShake() {
+    constructorBlock = N(0x43558F);
+    updateBlock = N(0x4375C8);
+    const BYTE done = 0xc3;
+    Write(N(0x4355C1), &done, 1);
+    const DWORD zero = N(0xAF0DE8);
+    Write(N(0x4375D0), &zero, 4);
+    // Omit only graphics acquisition and VARIANT construction. Run original
+    // amplitude checks, start/end comparisons and both random offset draws.
+    Redirect(N(0x4375F2), reinterpret_cast<void*>(N(0x437618)));
+    Redirect(N(0x437626), reinterpret_cast<void*>(N(0x437641)));
+    Redirect(N(0x4165EC), reinterpret_cast<void*>(&RandomSample));
+    Redirect(N(0x4376C6), reinterpret_cast<void*>(&ReadMotion));
+    Write(N(0x43777A), &done, 1);
+    Write(N(0x4378F5), &done, 1);
+}
+static void CheckShake(bool fixed) {
+    PrepareShake();
+    memset(&display, 0x55, sizeof(display));
+    tick = 267258953;
+    // Stale heap data, not a recorded user's heap. Unit decay leaves the
+    // amplitude unchanged until expiry, like the original long tremble mode.
+    display.shake = {2048., tick - 1, tick + 300000, 1.};
+    InitDisplay();
+    Require(display.previous[0x16c/4] == 0x55555555 && display.canary == 0x55555555, "constructor write bounds");
+    for (int i = 0x170/4; i < 0x190/4; ++i) Require(!display.previous[i], "native number resources initialized");
+    randomCalls = 0;
+    unsigned mask = 0;
+    for (int i = 0; i < 120; ++i) {
+        randomValue = i%2 ? 4095 : 0;
+        tick += 16;
+        dxSample = dySample = 0;
+        UpdateDisplay();
+        if (dySample + 964 <= 50 && dxSample - 248 <= -559) mask |= 1;
+        if (dySample + 964 >= 1350 && dxSample - 248 >= -248) mask |= 2;
+    }
+    if (!fixed) {
+        Require(mask == 3 && randomCalls == 240, "stale constructor data reaches both camera limits");
+        puts("PASS baseline: 120 consecutive shake updates without a skill, hitting both map limits");
+        return;
+    }
+    Require(!mask && !randomCalls && !display.shake.amplitude && !display.shake.start
+        && !display.shake.end && !display.shake.decay, "new scene is idle even on a reused allocation");
+    display.shake = {6., tick+20, tick+1500, .85};
+    randomValue = 11;
+    UpdateDisplay();
+    Require(!randomCalls, "legitimate delayed shake waits");
+    tick += 21;
+    UpdateDisplay();
+    Require(randomCalls == 2 && dxSample == 5 && dySample == 5, "legitimate shake still moves the camera");
+    tick += 1500;
+    UpdateDisplay();
+    Require(randomCalls == 2, "expired shake no longer draws motion");
+    puts("PASS fixed: reused display starts still; legitimate timed shake preserved");
+}
 static void RejectChangedImage(BYTE* image) {
     const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(image);
     Require(!FieldCameraBoundsFix::Install(nullptr), "reject null image");
     Require(!FieldCameraBoundsFix::Install(reinterpret_cast<HMODULE>(1)), "reject unreadable image");
-    const DWORD offsets[] = {static_cast<DWORD>(dos->e_lfanew) + 8, 0x3783c, 0x37841,
+    const DWORD offsets[] = {static_cast<DWORD>(dos->e_lfanew) + 8, 0x355bb, 0x375c8, 0x3da74, 0x5f9e10, 0x3783c, 0x37841,
         0x37847, 0x378e6, 0x37a0c, 0x37a2d};
     for (DWORD offset : offsets) {
         image[offset] ^= 1;
         BYTE before[6]; memcpy(before, image + 0x37841, sizeof(before));
+        BYTE ctor[6]; memcpy(ctor, image + 0x355bb, sizeof(ctor));
         Require(!FieldCameraBoundsFix::Install(reinterpret_cast<HMODULE>(image)), "reject unknown version or instruction sequence");
         Require(!memcmp(before, image + 0x37841, sizeof(before)), "rejected install leaves patch site intact");
+        Require(!memcmp(ctor, image + 0x355bb, sizeof(ctor)), "rejected install leaves constructor intact");
         image[offset] ^= 1;
     }
 }
@@ -178,16 +298,20 @@ int main(int argc, char** argv) {
     }
     Exercise(true, true, {-100,-50,500,700});
     puts("PASS baseline: both absent-field states reproduce 0043786D/read F4; real field succeeds");
+    CheckShake(false);
 
     // Restore the getter operand so the installer sees the authentic EXE bytes.
     const DWORD originalSlot = 0xBEDED4;
     Write(N(0x437A0F), &originalSlot, 4);
     DWORD old = 0;
+    Require(VirtualProtect(image + 0x35000, 0x1000, PAGE_EXECUTE_READ, &old) != FALSE, "protect constructor page");
     Require(VirtualProtect(image + 0x37000, 0x1000, PAGE_EXECUTE_READ, &old) != FALSE, "protect native code page");
     Require(FieldCameraBoundsFix::Install(reinterpret_cast<HMODULE>(image)), "install production guard");
     Require(FieldCameraBoundsFix::Install(reinterpret_cast<HMODULE>(image)), "idempotent installation");
     Require(!FieldCameraBoundsFix::Install(nullptr), "installed guard rejects another image");
     MEMORY_BASIC_INFORMATION memory{};
+    Require(VirtualQuery(image + 0x355bb, &memory, sizeof(memory)) == sizeof(memory)
+        && memory.Protect == PAGE_EXECUTE_READ, "installer restores constructor page protection");
     Require(VirtualQuery(image + 0x37841, &memory, sizeof(memory)) == sizeof(memory)
         && memory.Protect == PAGE_EXECUTE_READ, "installer restores original page protection");
     PrepareRuntime();
@@ -199,4 +323,5 @@ int main(int argc, char** argv) {
         Exercise(true, true, {-3000,-2000,-1000,-500});
     }
     puts("PASS fixed: 500 field/shop/unbound transitions; native clamp, cleanup, continuation and stack checks");
+    CheckShake(true);
 }
