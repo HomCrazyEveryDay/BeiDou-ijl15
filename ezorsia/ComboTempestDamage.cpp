@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "ComboTempestDamage.h"
+#include "PinkBeanVisibility.h"
 
 namespace {
 constexpr int kTempestCapacity = 128;
@@ -14,6 +15,7 @@ struct TempestHit {
     DWORD receivedAt;
     DWORD lastShownAt;
     int x, y;
+    PinkBeanVisibility::DamageLayout layout;
     int count, next;
     TempestLine lines[kTempestMaxLines];
 };
@@ -28,7 +30,7 @@ int ReadTempestInt(const unsigned char* data) {
     return value;
 }
 
-bool CaptureTempestPosition(int objectId, int& x, int& y, void (*refreshHpBar)(void*) = nullptr) {
+bool CaptureTempestPosition(int objectId, TempestHit& hit, void (*refreshHpBar)(void*) = nullptr) {
     __try {
         void* pool = *reinterpret_cast<void**>(0x00BEBFA4);
         if (!pool) return false;
@@ -38,8 +40,9 @@ bool CaptureTempestPosition(int objectId, int& x, int& y, void (*refreshHpBar)(v
         void* position = *reinterpret_cast<void**>(static_cast<unsigned char*>(mob) + 0x120);
         if (!position) return false;
         using GetCoordinate = int (__thiscall*)(void*);
-        x = reinterpret_cast<GetCoordinate>(0x00403CB7)(position);
-        y = reinterpret_cast<GetCoordinate>(0x00403CDE)(position);
+        hit.layout = PinkBeanVisibility::LayoutFor(mob, 0);
+        hit.x = reinterpret_cast<GetCoordinate>(0x00403CB7)(position);
+        hit.y = reinterpret_cast<GetCoordinate>(0x00403CDE)(position);
         if (refreshHpBar) refreshHpBar(mob);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -52,7 +55,7 @@ bool RenderTempestLine(const TempestHit& hit) {
         auto* displayer = *reinterpret_cast<unsigned char**>(0x00BEBF6C);
         if (!displayer) return false;
         const TempestLine& line = hit.lines[hit.next];
-        const int y = hit.y - 15 - hit.next * 30;
+        const int y = hit.layout.DrawY(hit.y, hit.next);
         if (line.damage == 0) {
             using ShowMiss = void (__thiscall*)(void*, int, int, int);
             reinterpret_cast<ShowMiss>(0x00438A21)(displayer, hit.x, y, 0);
@@ -87,7 +90,7 @@ bool HandlePacket(const unsigned char* data, unsigned long size, void (*refreshH
         if (hit.lines[i].damage < 0) return true;
         positive |= hit.lines[i].damage > 0;
     }
-    if (!CaptureTempestPosition(ReadTempestInt(data + 6), hit.x, hit.y, positive ? refreshHpBar : nullptr)) return true;
+    if (!CaptureTempestPosition(ReadTempestInt(data + 6), hit, positive ? refreshHpBar : nullptr)) return true;
     AcquireSRWLockExclusive(&g_tempestLock);
     hit.serial = ++g_tempestSerial;
     g_tempestHits[g_nextTempest] = hit;

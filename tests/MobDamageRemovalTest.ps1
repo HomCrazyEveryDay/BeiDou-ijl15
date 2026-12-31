@@ -10,6 +10,10 @@ Enter-VsDevShell -VsInstallPath $installationPath -SkipAutomaticLocation -DevCmd
 $outputDir = Join-Path $env:TEMP ('beidou-mob-damage-test-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $outputDir | Out-Null
 $source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\ezorsia\HpMpAlert.cpp'))
+$sourceDir = Join-Path $PSScriptRoot '..\ezorsia'
+$visibility = [IO.File]::ReadAllText((Join-Path $sourceDir 'PinkBeanVisibility.h'))
+$visibility = $visibility.Replace('0x00416563','&ReadActionStub')
+[IO.File]::WriteAllText((Join-Path $outputDir 'PinkBeanVisibility.h'), $visibility.Replace('0x004E8152','&ReadTemplateStub'))
 function Get-Block([string]$start, [string]$end) {
     $first = $source.IndexOf($start)
     $last = $source.IndexOf($end, $first + $start.Length)
@@ -31,7 +35,7 @@ if ($WithoutRemovalFlush) {
 }
 [IO.File]::WriteAllText((Join-Path $outputDir 'MobDamageUnderTest.h'), $implementation)
 $output = Join-Path $outputDir 'MobDamageRemovalTest.exe'
-& cl.exe /nologo /std:c++17 /O2 /EHsc "/I$outputDir" (Join-Path $PSScriptRoot 'MobDamageRemovalTest.cpp') "/Fo:$outputDir\" "/Fe:$output"
+& cl.exe /nologo /std:c++17 /O2 /EHsc "/I$outputDir" "/I$sourceDir" (Join-Path $PSScriptRoot 'MobDamageRemovalTest.cpp') "/Fo:$outputDir\" "/Fe:$output"
 if ($LASTEXITCODE -ne 0) { throw 'MobDamageRemovalTest compilation failed.' }
 & $output
 if ($LASTEXITCODE -ne 0) { throw 'MobDamageRemovalTest failed.' }

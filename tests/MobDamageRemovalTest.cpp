@@ -5,6 +5,12 @@
 #include <vector>
 
 #include "MobDamageTypes.h"
+#include "MobDamageFixture.h"
+static unsigned __cdecl ReadTemplateStub(const void* data, unsigned) {
+    return *static_cast<const unsigned*>(data);
+}
+#include "PinkBeanVisibility.h"
+int Client::m_nGameHeight = 720;
 
 static void Require(bool condition, const char* message) {
     if (!condition) {
@@ -26,9 +32,8 @@ static int CaptureHandledException(const char*, const char*, EXCEPTION_POINTERS*
 }
 }
 
-struct TestMob { int objectId; bool alive; };
 static TestMob g_mobs[] = {{101, true}, {202, true}};
-struct Displayed { int objectId, damage, line, critical; };
+struct Displayed { int objectId, damage, line, critical, compact; };
 static std::vector<Displayed> g_displayed;
 static int g_nativeCalls, g_incomingDepth;
 static bool g_resourcesReady = true;
@@ -48,10 +53,10 @@ static void* g_FindMob(void*, int objectId) {
     }
     return nullptr;
 }
-static void g_ShowMobDamage(void* ptr, void*, int damage, int line, int critical, int) {
+static void g_ShowMobDamage(void* ptr, void*, int damage, int line, int critical, int compact) {
     auto& mob = *static_cast<TestMob*>(ptr);
     Require(mob.alive && g_renderingServerMobDamage, "server number renders while mob still exists and bypasses suppression");
-    g_displayed.push_back({mob.objectId, damage, line, critical});
+    g_displayed.push_back({mob.objectId, damage, line, critical, compact});
 }
 static void s_ProcessPacket(void*, void*, CInPacket* packet) {
     ++g_nativeCalls;
@@ -174,6 +179,24 @@ static void Packet(int objectId, unsigned short opcode = kOpcodeKillMonster, uns
 int main() {
     InitializeCriticalSection(&g_mobDamageQueueLock);
     g_mobDamageQueueLockInitialized = true;
+    unsigned info[6]{0, 0, 0, 8820001};
+    for (int height : {600, 720}) for (int action : {-1, 22}) {
+        ResetCase();
+        Client::m_nGameHeight = height;
+        g_mobs[0].action = action;
+        g_mobs[0].info = info;
+        Queue(101, 400, true, 0); Queue(101, 0, false, 1); Queue(202, 300);
+        Packet(101);
+        g_mobs[0].info = nullptr;
+        UpdateQueuedMobDamageDisplay();
+        Require(g_displayed.size() == 3 && g_displayed[2].line == 0 && !g_displayed[2].compact,
+            "Pink Bean death flush leaves the surviving target alone");
+        for (int row = 0; row < 2; ++row) {
+            auto shown = g_displayed[row];
+            Require(shown.line * (shown.compact ? 15 : 30) == (action == 22 ? 105 : 30) + row*(height == 600 ? 15 : 30),
+                "confirmed Pink Bean critical and MISS keep their lift at removal");
+        }
+    }
 
     ResetCase();
     Queue(101, 91816, true);

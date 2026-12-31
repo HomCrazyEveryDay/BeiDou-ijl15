@@ -9,6 +9,9 @@ New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
 $outputDir = (Resolve-Path $outputDir).Path
 $output = Join-Path $outputDir 'MageSynergyTest.exe'
 $sourceDir = Join-Path $PSScriptRoot '..\ezorsia'
+$visibility = [IO.File]::ReadAllText((Join-Path $sourceDir 'PinkBeanVisibility.h'))
+$visibility = $visibility.Replace('0x00416563','&ReadActionStub')
+[IO.File]::WriteAllText((Join-Path $outputDir 'PinkBeanVisibility.h'), $visibility.Replace('0x004E8152','0x304E8152'))
 $source = [IO.File]::ReadAllText((Join-Path $sourceDir 'MageSynergy.cpp'))
 foreach ($address in @('00BEBFA4', '00441AE8', '00403CB7', '00403CDE', '00BEBF6C', '00438A21', '00437D0F', '004E8152', '00664559')) {
     $source = $source.Replace("0x$address", ('0x30' + $address.Substring(2)))

@@ -254,6 +254,7 @@
     <ClInclude Include="MageSynergy.h" />
     <ClInclude Include="IceFreezeDiagnostics.h" />
     <ClInclude Include="MobStatusCanvas.h" />
+    <ClInclude Include="PinkBeanVisibility.h" />
     <ClInclude Include="ShadowPartnerAttack.h" />
     <ClInclude Include="ShadowPartnerDamageSync.h" />
     <ClInclude Include="SkillTooltipLayout.h" />

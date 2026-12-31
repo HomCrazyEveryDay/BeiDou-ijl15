@@ -1,5 +1,6 @@
 // Exercise the production tracker, scheduler, native rendering ABI and receive/display hooks.
 #include "stdafx.h"
+#include "MobDamageFixture.h"
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -7,14 +8,16 @@ static DWORD g_time = 0;
 static DWORD TestTickCount() { return g_time; }
 #define GetTickCount TestTickCount
 #include "DamageSyncUnderTest.h"
+int Client::m_nGameHeight = 720;
+static unsigned __cdecl ReadTemplateStub(const void* data, unsigned) {
+    return *static_cast<const unsigned*>(data);
+}
 static void RefreshMobHpBarTimer(void*) {}
 namespace ComboTempestDamage { static bool HandlePacket(const unsigned char*, unsigned long, void (*)(void*)) { return false; } }
 
 static void Require(bool condition, const char* message) {
     if (!condition) { std::fprintf(stderr, "FAIL: %s\n", message); std::exit(1); }
 }
-struct Position { int x, y; };
-struct TestMob { unsigned char padding[0x120]; Position* position; };
 static Position g_positions[] = {{101, 1000}, {202, 1000}};
 static TestMob g_mobs[2];
 static unsigned char g_displayer[0x200];
@@ -181,7 +184,7 @@ static void CheckNine(DWORD firstShadow, int spacing = 30) {
 
 int main(int argc, char** argv) {
     Require(argc == 2, "original client path supplied");
-    for (DWORD base : {0x30400000u, 0x30430000u, 0x30440000u, 0x30660000u, 0x30BE0000u}) {
+    for (DWORD base : {0x30400000u, 0x30430000u, 0x30440000u, 0x304E0000u, 0x30660000u, 0x30BE0000u}) {
         Require(VirtualAlloc(reinterpret_cast<void*>(base), 0x10000, MEM_RESERVE | MEM_COMMIT,
             PAGE_EXECUTE_READWRITE) == reinterpret_cast<void*>(base), "reserve native stubs");
     }
@@ -191,6 +194,23 @@ int main(int argc, char** argv) {
     Jump(0x30437D0F, ShowNumberStub); Jump(0x30438A21, ShowMissStub);
 
     LoadNativeShowDamage(argv[1]);
+    Jump(0x304E8152, ReadTemplateStub);
+    unsigned info[6]{0, 0, 0, 8820001};
+    for (int height : {600, 720}) for (int action : {-1, 22}) {
+        ResetCase();
+        Client::m_nGameHeight = height;
+        g_mobs[0].action = action;
+        g_mobs[0].info = info;
+        Track(Packet(4121007, {100, 80, 90, 50, 40, 45})); TripleReplies(true); TripleImpacts();
+        g_mobs[0].action = -1;
+        g_mobs[0].info = nullptr;
+        Frame(920); Frame(1040); Frame(1160);
+        Require(g_displayed.size() == 9, "Pink Bean receives all originals, copies and pursuits");
+        const int offsets720[] = {0, 30, 60, 90, 120, 135, 150, 165, 180};
+        for (int row = 0; row < 9; ++row)
+            Require(g_displayed[row].y == 985 - (action == 22 ? 105 : 30) - (height == 600 ? 15*row : offsets720[row]),
+                "Pink Bean copied hits and pursuits retain their layout across the narrow gaps");
+    }
     ResetCase();
     for (int compact : {0, 7, -1}) for (int row = 0; row < 9; ++row)
         for (int damage : {0, 1, INT_MAX}) for (bool critical : {false, true}) {
@@ -199,8 +219,8 @@ int main(int argc, char** argv) {
             using NativeShowDamage = void (__thiscall*)(void*, int, int, int, int);
             reinterpret_cast<NativeShowDamage>(0x306691D3)(&g_mobs[0], damage, row, critical ? 1 : 0, compact);
             DamageLine line{};
-            line.serverDamage = damage; line.critical = critical; line.compact = compact;
-            Require(ReadImpactPosition(&g_mobs[0], line) && RenderLine(line, row), "snapshot renderer accepts original inputs");
+            line.serverDamage = damage; line.critical = critical;
+            Require(ReadImpactPosition(&g_mobs[0], line, compact) && RenderLine(line, row), "snapshot renderer accepts original inputs");
             Require(g_displayed.size() == 2 && g_displayed[0].damage == g_displayed[1].damage
                 && g_displayed[0].critical == g_displayed[1].critical && g_displayed[0].x == g_displayed[1].x
                 && g_displayed[0].y == g_displayed[1].y,

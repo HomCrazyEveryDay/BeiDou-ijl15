@@ -14,10 +14,16 @@ foreach ($address in @('00BEBFA4', '00441AE8', '00403CB7', '00403CDE', '00BEBF6C
 }
 [IO.File]::WriteAllText((Join-Path $outputDir 'DamageSyncUnderTest.h'), $source)
 $hooks = [IO.File]::ReadAllText((Join-Path $sourceDir 'HpMpAlert.cpp'))
+$visibility = [IO.File]::ReadAllText((Join-Path $sourceDir 'PinkBeanVisibility.h'))
+$visibility = $visibility.Replace('0x00416563','&ReadActionStub')
+[IO.File]::WriteAllText((Join-Path $outputDir 'PinkBeanVisibility.h'), $visibility.Replace('0x004E8152','0x304E8152'))
+$zStart = $hooks.IndexOf('using UpdateMobZ =')
+$zEnd = $hooks.IndexOf('static bool g_renderingServerMobDamage', $zStart)
+$zHook = $hooks.Substring($zStart, $zEnd - $zStart).Replace('0x00664E35','0x30664E35')
 $first = $hooks.IndexOf('static bool HandleShowMobDamagePacket(')
 $last = $hooks.IndexOf('using SaveGlobal_t', $first)
 if ($first -lt 0 -or $last -le $first) { throw 'Cannot locate production damage receive/display hooks.' }
-[IO.File]::WriteAllText((Join-Path $outputDir 'DamageHooksUnderTest.h'), $hooks.Substring($first, $last - $first))
+[IO.File]::WriteAllText((Join-Path $outputDir 'DamageHooksUnderTest.h'), $zHook + $hooks.Substring($first, $last - $first))
 & cl.exe /nologo /std:c++17 /O2 /EHsc "/I$outputDir" "/I$sourceDir" (Join-Path $PSScriptRoot 'ComboTempestDamageTest.cpp') "/Fo:$outputDir\" "/Fe:$output" /link /BASE:0x20000000 /DYNAMICBASE:NO
 if ($LASTEXITCODE -ne 0) { throw 'ComboTempestDamageTest compilation failed.' }
 & $output (Join-Path $PSScriptRoot '..\..\BeiDou-Client\BeiDou.exe')

@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "ShadowPartnerDamageSync.h"
+#include "PinkBeanVisibility.h"
 #include "ShadowPartnerAttack.h"
 
 #include <climits>
@@ -21,7 +22,7 @@ struct DamageLine {
     int pursuitLine;
     int x;
     int y;
-    int compact;
+    PinkBeanVisibility::DamageLayout layout;
 };
 
 struct PendingAttack {
@@ -57,7 +58,7 @@ void* FindMob(int objectId) {
     return pool ? reinterpret_cast<FindMobFunc>(0x00441AE8)(pool, objectId) : nullptr;
 }
 
-bool ReadImpactPosition(void* mob, DamageLine& line) {
+bool ReadImpactPosition(void* mob, DamageLine& line, int compact) {
     // Same vector and getters as CMob::ShowDamage (006691D3). Snapshot it
     // while the native callback owns CMob, including its final death hit.
     __try {
@@ -66,6 +67,7 @@ bool ReadImpactPosition(void* mob, DamageLine& line) {
         using GetCoordinate = int (__thiscall*)(void*);
         line.x = reinterpret_cast<GetCoordinate>(0x00403CB7)(position);
         line.y = reinterpret_cast<GetCoordinate>(0x00403CDE)(position);
+        line.layout = PinkBeanVisibility::LayoutFor(mob, compact);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -81,7 +83,7 @@ bool RenderLine(const DamageLine& line, int lineIndex) {
     __try {
         auto* displayer = *reinterpret_cast<unsigned char**>(0x00BEBF6C);
         if (!displayer) return false;
-        const int y = line.y - 15 - lineIndex * (line.compact ? 15 : 30);
+        const int y = line.layout.DrawY(line.y, lineIndex);
         if (line.serverDamage == 0) {
             using ShowMiss = void (__thiscall*)(void*, int, int, int);
             reinterpret_cast<ShowMiss>(0x00438A21)(displayer, line.x, y, 0);
@@ -222,12 +224,11 @@ LocalResult ResolveAtNativeImpact(void* mob, int damage, int lineIndex, int comp
         if (i < 0 || i >= pending.copied) continue;
         DamageLine& line = pending.lines[i];
         if (line.localDamage != damage || line.impacted) continue;
-        if (!ReadImpactPosition(mob, line)) {
+        if (!ReadImpactPosition(mob, line, compact)) {
             pending = {}; // Fail open; never suppress native hits without a safe render position.
             break;
         }
         line.impacted = true;
-        line.compact = compact;
         if (pending.remote) {
             // Observer originals remain native. Only append pursuits after all
             // copied callbacks; completed timelines outlive the packet scope.

@@ -1,5 +1,6 @@
 // Exercise real Tempest packet dispatch, timed display, and the original EXE rendering ABI.
 #include "stdafx.h"
+#include "MobDamageFixture.h"
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -7,12 +8,11 @@ static DWORD g_time = 0;
 static DWORD TestTickCount() { return g_time; }
 #define GetTickCount TestTickCount
 #include "DamageSyncUnderTest.h"
+int Client::m_nGameHeight = 720;
 
 static void Require(bool condition, const char* message) {
     if (!condition) { std::fprintf(stderr, "FAIL: %s\n", message); std::exit(1); }
 }
-struct Position { int x, y; };
-struct TestMob { unsigned char padding[0x120]; Position* position; };
 static Position g_positions[] = {{101, 1000}, {202, 1000}};
 static TestMob g_mobs[2];
 static unsigned char g_displayer[0x200];
@@ -52,12 +52,18 @@ static void LoadNativeShowDamage(const char* path) {
     auto* nt = reinterpret_cast<IMAGE_NT_HEADERS32*>(bytes.data() + dos->e_lfanew);
     Require(nt->Signature == IMAGE_NT_SIGNATURE && nt->OptionalHeader.ImageBase == 0x400000, "expected GMS083 image");
     const DWORD rva = 0x6691D3 - 0x400000;
+    const DWORD layerRva = 0x664E35 - 0x400000;
     const size_t size = 0x66926E - 0x6691D3;
     const auto* section = IMAGE_FIRST_SECTION(nt);
     bool copied = false;
     for (int i = 0; i < nt->FileHeader.NumberOfSections; ++i) {
-        if (rva >= section[i].VirtualAddress && rva + size <= section[i].VirtualAddress + section[i].SizeOfRawData) {
+        if (layerRva >= section[i].VirtualAddress && rva + size <= section[i].VirtualAddress + section[i].SizeOfRawData) {
             memcpy(reinterpret_cast<void*>(0x306691D3), bytes.data() + section[i].PointerToRawData + rva - section[i].VirtualAddress, size);
+            const auto* z = bytes.data() + section[i].PointerToRawData + layerRva - section[i].VirtualAddress;
+            Require(!memcmp(z, "\x51\x53\x55\x56\x57\x8b\xf1", 7) && z[0x6657DD-0x664E35] == 0xc3,
+                "native CMob layer entry and return");
+            memcpy(reinterpret_cast<void*>(0x30664E35), z, 0x6657DE - 0x664E35);
+            FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void*>(0x30664E35), 0x6657DE - 0x664E35);
             copied = true;
             break;
         }
@@ -155,9 +161,79 @@ static void ResetCase() {
     for (int i = 0; i < 2; ++i) g_mobs[i].position = &g_positions[i];
     for (int offset : {0x170, 0x174, 0x188, 0x18C}) *reinterpret_cast<void**>(g_displayer + offset) = g_displayer;
 }
+static unsigned __cdecl ReadId(const unsigned* id, unsigned check) {
+    Require(check == 123, "template id check argument");
+    return *id;
+}
+struct BodyLayer { void** methods; LONG z; };
+static HRESULT __stdcall PutZ(BodyLayer* layer, LONG z) {
+    layer->z = z;
+    return S_OK;
+}
+static void CheckPinkBean() {
+    ResetCase();
+    Jump(0x304E8152, ReadId);
+    void* methods[0xB4/4 + 1]{};
+    methods[0xB4/4] = reinterpret_cast<void*>(PutZ);
+    BodyLayer layer{methods, 0};
+    DWORD movement[0x250/4]{};
+    unsigned info[6]{0, 0, 0, 0, 0, 123};
+    auto& mob = g_mobs[0];
+    mob.movement = movement + 3;
+    mob.layer = &layer;
+    mob.info = info;
+    for (unsigned id : {8820001u, 8820000u, 8820005u, 8820019u, 8800000u, 8810002u, 100100u}) {
+        info[3] = id;
+        const bool pb = id == 8820001;
+        for (DWORD plane : {4u, 5u}) {
+            movement[0x130/4] = plane;
+            g_updateMobZ(&mob, nullptr);
+            LONG nativeZ = layer.z;
+            layer.z = 0;
+            UpdateMobZ_Hook(&mob, nullptr);
+            Require(nativeZ != 0 && (pb ? layer.z > LONG(0xC00614A5u) && layer.z < LONG(0xC0061508u)
+                                        : layer.z == nativeZ),
+                "only the real Pink Bean body moves above field effects after a layer change");
+        }
+        g_actionReads = 0;
+        for (int height : {600, 720, 768, 1080}) for (int action : {-1, 21, 22, -1, 23}) {
+            Client::m_nGameHeight = height;
+            mob.action = action;
+            const bool small = pb && height == 600;
+            const int lift = pb ? (action == 22 ? 105 : 30) : 0;
+            for (int compact : {0, 1, -1}) for (int row = 0; row < 15; ++row) for (int damage : {0, 733}) {
+                g_displayed.clear();
+                ShowMobDamage_Hook(&mob, nullptr, damage, row, 1, compact);
+                const auto layout = PinkBeanVisibility::LayoutFor(&mob, compact);
+                using Native = void(__thiscall*)(void*, int, int, int, int);
+                reinterpret_cast<Native>(0x306691D3)(&mob, damage, layout.DisplayLine(row), 1, layout.compact);
+                int expected = 985 - row * ((compact || small) ? 15 : 30) - lift;
+                if (pb && !compact && height == 720 && row > 4) expected += 15 * (row - 4);
+                Require(g_displayed.size() == 2 && g_displayed[0].y == expected && g_displayed[1].y == expected
+                    && g_displayed[1].x == 101 && g_displayed[1].damage == damage,
+                    "Pink Bean height-specific spacing, with unchanged amount and X");
+                if (pb && row < 9) Require(-42 - 102 + expected - 1000 - 47 >= 115 - height,
+                    "nine rows start in view even at the highest head anchor during reflect");
+            }
+            ResetCase();
+            Receive(Packet());
+            mob.action = action == 22 ? -1 : 22;
+            mob.info = nullptr;
+            Frame(100); Frame(190);
+            Require(g_displayed.size() == 2 && g_displayed[0].y == 985 - lift
+                && g_displayed[1].y == 985 - lift - (small ? 15 : 30),
+                "delayed hits keep their original elevation without consulting the removed template");
+            mob.info = info;
+        }
+        Require(pb ? g_actionReads > 0 : g_actionReads == 0, "only Pink Bean needs its action read");
+    }
+    Client::m_nGameHeight = 720;
+    mob.movement = mob.layer = mob.info = nullptr;
+    std::puts("PASS: native Pink Bean layer, skill2 wind-up, recovery, unaffected bosses and delayed hits");
+}
 int main(int argc, char** argv) {
     Require(argc == 2, "original client path supplied");
-    for (DWORD base : {0x30400000u, 0x30430000u, 0x30440000u, 0x30660000u, 0x30BE0000u}) {
+    for (DWORD base : {0x30400000u, 0x30430000u, 0x30440000u, 0x304E0000u, 0x30660000u, 0x30BE0000u}) {
         Require(VirtualAlloc(reinterpret_cast<void*>(base), 0x10000, MEM_RESERVE | MEM_COMMIT,
             PAGE_EXECUTE_READWRITE) == reinterpret_cast<void*>(base), "reserve native stubs");
     }
@@ -166,6 +242,7 @@ int main(int argc, char** argv) {
     Jump(0x30441AE8, FindMobStub); Jump(0x30403CB7, GetXStub); Jump(0x30403CDE, GetYStub);
     Jump(0x30437D0F, ShowNumberStub); Jump(0x30438A21, ShowMissStub);
     LoadNativeShowDamage(argv[1]);
+    CheckPinkBean();
     ResetCase();
     for (int row = 0; row < 4; ++row) for (int damage : {0, 1, INT_MAX}) for (bool critical : {false, true}) {
         g_displayed.clear();
@@ -173,7 +250,7 @@ int main(int argc, char** argv) {
         reinterpret_cast<NativeShowDamage>(0x306691D3)(&g_mobs[0], damage, row, critical ? 1 : 0, 0);
         TempestHit hit{};
         hit.next = row; hit.lines[row] = {damage, critical};
-        Require(CaptureTempestPosition(1, hit.x, hit.y) && RenderTempestLine(hit), "snapshot renders");
+        Require(CaptureTempestPosition(1, hit) && RenderTempestLine(hit), "snapshot renders");
         Require(g_displayed.size() == 2 && g_displayed[0].damage == g_displayed[1].damage
             && g_displayed[0].critical == g_displayed[1].critical && g_displayed[0].x == g_displayed[1].x
             && g_displayed[0].y == g_displayed[1].y, "snapshot renderer matches actual EXE for critical, MISS, rows and max damage");

@@ -3,6 +3,7 @@
 #include "AbsoluteDefenseSync.h"
 #include "DreamCanvas.h"
 #include "MobStatusCanvas.h"
+#include "PinkBeanVisibility.h"
 #include "EvanPursuit.h"
 #include "IceFreezeDiagnostics.h"
 
@@ -39,7 +40,8 @@ struct DamageNumber {
 
 struct ImpactLine {
     DamageNumber original, settled;
-    int x, y, compact;
+    int x, y;
+    PinkBeanVisibility::DamageLayout layout;
     bool hit;
 };
 
@@ -74,6 +76,7 @@ struct PendingDetonation {
     unsigned int oid = 0;
     int x = 0;
     int y = 0;
+    PinkBeanVisibility::DamageLayout layout{};
     int lineCount = 0;
     int nextLine = 0;
     unsigned long nextAt = 0;
@@ -259,11 +262,11 @@ void PlayMobEffect(void* mob, const wchar_t* path) {
     }
 }
 
-bool RenderDamageLine(int x, int y, const DamageNumber& line, int lineIndex, int compact = 0) {
+bool RenderDamageLine(int x, int y, const DamageNumber& line, int lineIndex, PinkBeanVisibility::DamageLayout layout) {
     __try {
         auto* displayer = *reinterpret_cast<unsigned char**>(0x00BEBF6C);
         if (!displayer) return false;
-        const int drawY = y - 15 - lineIndex * (compact ? 15 : 30);
+        const int drawY = layout.DrawY(y, lineIndex);
         if (line.damage <= 0) {
             using ShowMiss = void (__thiscall*)(void*, int, int, int);
             reinterpret_cast<ShowMiss>(0x00438A21)(displayer, x, drawY, 0);
@@ -424,7 +427,7 @@ void UpdateChain(DWORD now) {
         }
         if (!serial) break;
         auto& t = g_pending[i++];
-        if (!RenderDamageLine(line.x, line.y, line.settled, row, line.compact)) continue;
+        if (!RenderDamageLine(line.x, line.y, line.settled, row, line.layout)) continue;
         ChainLock lock;
         if (t.serial == serial && t.next == row) Advance(t, now);
     }
@@ -501,6 +504,7 @@ void EnqueueDetonation(const unsigned char* data, unsigned long size, unsigned l
     det.oid = oid;
     det.x = x;
     det.y = y;
+    det.layout = PinkBeanVisibility::LayoutFor(mob, 0);
     det.lineCount = lineCount;
     det.nextLine = 0;
     det.nextAt = now;
@@ -510,7 +514,7 @@ void EnqueueDetonation(const unsigned char* data, unsigned long size, unsigned l
         det.lines[i].critical = data[off + 4] != 0;
     }
 
-    if (RenderDamageLine(det.x, det.y, det.lines[0], 1)) {
+    if (RenderDamageLine(det.x, det.y, det.lines[0], 1, det.layout)) {
         det.nextLine = 1;
         det.nextAt = now + kLineIntervalMs;
     }
@@ -589,8 +593,8 @@ Impact ResolveAtNativeImpact(void* mob, int damage, int row, int compact, int& v
         t = {};
         return Impact::Native;
     }
+    line.layout = PinkBeanVisibility::LayoutFor(mob, compact);
     line.hit = true;
-    line.compact = compact;
     if (t.actor && !t.confirmed && !waiting) {
         // Observers already have the amplified native numbers, even if the
         // message with the fourth line has not arrived yet.
@@ -634,7 +638,7 @@ void Update(unsigned long now) {
     for (size_t i = 0; i < g_detonations.size();) {
         PendingDetonation& det = g_detonations[i];
         while (det.nextLine < det.lineCount && static_cast<long>(now - det.nextAt) >= 0) {
-            if (!RenderDamageLine(det.x, det.y, det.lines[det.nextLine], 1 + det.nextLine)) {
+            if (!RenderDamageLine(det.x, det.y, det.lines[det.nextLine], 1 + det.nextLine, det.layout)) {
                 det.nextAt = now + 16;
                 break;
             }

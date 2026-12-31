@@ -63,6 +63,9 @@
     <ClInclude Include="MobStatusCanvas.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="PinkBeanVisibility.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="MageSynergy.h">
       <Filter>Header Files</Filter>
     </ClInclude>

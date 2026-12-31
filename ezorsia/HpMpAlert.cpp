@@ -31,6 +31,7 @@
 #include "MageSynergy.h"
 #include "ShadowPartnerDamageSync.h"
 #include "ComboTempestDamage.h"
+#include "PinkBeanVisibility.h"
 #include "StackedBuffIcons.h"
 
 #include <cstddef>
@@ -119,6 +120,12 @@ using FindMob_t = void* (__thiscall*)(void* pThis, int objectId);
 static FindMob_t g_FindMob = reinterpret_cast<FindMob_t>(kFindMobAddr);
 using ShowMobDamage_t = void(__fastcall*)(void* pThis, void* edx, int damage, int lineIndex, int extra, int compact);
 static ShowMobDamage_t g_ShowMobDamage = reinterpret_cast<ShowMobDamage_t>(kShowMobDamageAddr);
+using UpdateMobZ = void(__fastcall*)(void*, void*);
+static UpdateMobZ g_updateMobZ = reinterpret_cast<UpdateMobZ>(0x00664E35);
+static void __fastcall UpdateMobZ_Hook(void* mob, void* edx) {
+    g_updateMobZ(mob, edx);
+    PinkBeanVisibility::RaiseBody(mob);
+}
 static bool g_renderingServerMobDamage = false;
 static volatile LONG g_showMobDamagePacketCount = 0;
 static CRITICAL_SECTION g_mobDamageQueueLock;
@@ -330,8 +337,10 @@ static MobDamageRenderResult RenderQueuedMobDamage(const QueuedMobDamage& queued
             queued.critical ? 1 : 0,
             queued.lineIndex,
             queued.fieldGeneration);
+        const auto layout = PinkBeanVisibility::LayoutFor(mob, 0);
         g_renderingServerMobDamage = true;
-        g_ShowMobDamage(mob, nullptr, queued.damage, queued.lineIndex, renderCritical ? 1 : 0, 0);
+        g_ShowMobDamage(mob, nullptr, queued.damage,
+            layout.DisplayLine(queued.lineIndex), renderCritical ? 1 : 0, layout.compact);
         g_renderingServerMobDamage = false;
         if (queued.damage > 0) {
             // Delayed Dual Blade skills skip native 0x66B05E, so refresh CMob+0x4DC on confirmed damage.
@@ -722,6 +731,8 @@ static bool HandleShowMobDamagePacket(CInPacket* packet) {
 }
 static void __fastcall ShowMobDamage_Hook(void* pThis, void* edx, int damage, int lineIndex, int extra, int compact) {
     EvanAttackDiagnostics::RenderCall(pThis, damage, lineIndex, extra, false);
+    const auto layout = PinkBeanVisibility::LayoutFor(pThis, compact);
+    const int displayLine = layout.DisplayLine(lineIndex);
     if (!g_renderingServerMobDamage) {
         if (HurricaneDamageSync::ShouldSuppressLocalDamage(pThis, damage)) {
             return;
@@ -732,7 +743,7 @@ static void __fastcall ShowMobDamage_Hook(void* pThis, void* edx, int damage, in
             pThis, damage, lineIndex, compact, synchronizedDamage, synchronizedCritical);
         if (lightning == MageSynergy::Impact::Deferred) return;
         if (lightning == MageSynergy::Impact::Replace) {
-            g_ShowMobDamage(pThis, edx, synchronizedDamage, lineIndex, synchronizedCritical ? 1 : 0, compact);
+            g_ShowMobDamage(pThis, edx, synchronizedDamage, displayLine, synchronizedCritical ? 1 : 0, layout.compact);
             return;
         }
         const auto shadow = ShadowPartnerDamageSync::ResolveAtNativeImpact(
@@ -741,7 +752,7 @@ static void __fastcall ShowMobDamage_Hook(void* pThis, void* edx, int damage, in
             return;
         }
         if (shadow == ShadowPartnerDamageSync::LocalResult::Resolved) {
-            g_ShowMobDamage(pThis, edx, synchronizedDamage, lineIndex, synchronizedCritical ? 1 : 0, compact);
+            g_ShowMobDamage(pThis, edx, synchronizedDamage, displayLine, synchronizedCritical ? 1 : 0, layout.compact);
             return;
         }
         if (SnipeDamageSync::TryResolveLocalDamage(
@@ -753,9 +764,9 @@ static void __fastcall ShowMobDamage_Hook(void* pThis, void* edx, int damage, in
                 pThis,
                 edx,
                 synchronizedDamage,
-                lineIndex,
+                displayLine,
                 synchronizedCritical ? 1 : 0,
-                compact);
+                layout.compact);
             return;
         }
         if (ShouldSuppressBossVenomLocalDamage(pThis, damage)) {
@@ -766,11 +777,11 @@ static void __fastcall ShowMobDamage_Hook(void* pThis, void* edx, int damage, in
         }
     }
     EvanAttackDiagnostics::RenderCall(pThis, damage, lineIndex, extra, true);
-    g_ShowMobDamage(pThis, edx, damage, lineIndex, extra, compact);
+    g_ShowMobDamage(pThis, edx, damage, displayLine, extra, layout.compact);
     int additionalDamage = 0;
     if (!g_renderingServerMobDamage
         && IntegratedFinalAttack::TakeAdditionalDisplayedDamage(pThis, damage, lineIndex, additionalDamage)) {
-        g_ShowMobDamage(pThis, edx, additionalDamage, lineIndex + 1, extra, compact);
+        g_ShowMobDamage(pThis, edx, additionalDamage, layout.DisplayLine(lineIndex + 1), extra, layout.compact);
     }
 }
 using SaveGlobal_t = void(__fastcall*)(void* pThis, void* edx);
@@ -937,6 +948,9 @@ void HookHpMpAlertRecv(bool enable) {
     }
 
     Memory::SetHook(enable, reinterpret_cast<void**>(&g_ShowMobDamage), ShowMobDamage_Hook);
+    if (!Memory::SetHook(enable, reinterpret_cast<void**>(&g_updateMobZ), UpdateMobZ_Hook)) {
+        CrashReporter::RecordEvent("mob.layer", "pinkBeanHookFailed enable=%d", enable);
+    }
     const bool receiveReady = Memory::SetHook(enable, reinterpret_cast<void**>(&s_ProcessPacket), ProcessPacket_Hook);
     if (enable) ClientDiagnostics::SetAckConsumerReady(receiveReady);
     if (enable) ClientLog::Append(ClientLog::Component::Trace,

@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "MobDamageFixture.h"
 #include <oleauto.h>
 #include <gdiplus.h>
 #pragma comment(lib, "gdiplus.lib")
@@ -20,13 +21,12 @@ static DWORD g_time = 0;
 static DWORD TestTickCount() { return g_time; }
 #define GetTickCount TestTickCount
 #include "DamageSyncUnderTest.h"
+int Client::m_nGameHeight = 720;
 namespace EvanPursuit { unsigned ActiveTarget(unsigned) { return 0; } }
 
 static void Require(bool condition, const char* message) {
     if (!condition) { std::fprintf(stderr, "FAIL: %s\n", message); std::exit(1); }
 }
-struct Position { int x, y; };
-struct TestMob { unsigned char padding[0x120]; Position* position; };
 static Position g_positions[] = {{101, 1000}, {202, 1000}};
 static TestMob g_mobs[2];
 static unsigned char g_displayer[0x200];
@@ -143,6 +143,21 @@ static void CheckFour(DWORD start) {
     }
 }
 static void Timing() {
+    unsigned info[6]{0, 0, 0, 8820001};
+    for (int height : {600, 720}) for (int action : {-1, 22}) {
+        ResetCase();
+        Client::m_nGameHeight = height;
+        g_mobs[0].action = action;
+        g_mobs[0].info = info;
+        Mark(); Track(Cast()); Receive(Reply(1)); HitAll();
+        g_mobs[0].action = -1;
+        g_mobs[0].info = nullptr;
+        Frame(g_time + 120);
+        Require(g_displayed.size() == 4, "Pink Bean lightning includes the deferred tail");
+        for (int row = 0; row < 4; ++row)
+            Require(g_displayed[row].y == 985 - (action == 22 ? 105 : 30) - (height == 600 ? 15 : 30)*row,
+                "Pink Bean lightning and tail have the same lift and spacing");
+    }
     ResetCase();
     Track(Cast()); Frame(100);
     Require(g_displayed.empty(), "no cast-time numbers");
@@ -257,7 +272,7 @@ static void RowTest() {
     Require(VisibleRow(*row,100,1).ids[0]==Frost && VisibleRow(*row,15000,1).cells==0,"public removal preserves private mark");
     MageSynergy::Update(15000);
     Require(g_rows.empty(),"expired rows are freed");
-    Jump(0x304E8152, ReadTemplateStub); Jump(0x30664559, BodyStub);
+    Jump(0x30664559, BodyStub);
     unsigned char mob[0x190]{}, info[0x20]{};
     *reinterpret_cast<void**>(mob+0x188)=info;
     *reinterpret_cast<void**>(mob+0x120)=g_positions;
@@ -442,6 +457,7 @@ int wmain(int argc, wchar_t** argv) {
     Jump(0x30437D0F, ShowNumberStub); Jump(0x30438A21, ShowMissStub);
 
 
+    Jump(0x304E8152, ReadTemplateStub);
     Timing();
     RowTest();
     IceDiagnosticsTest(argv[2]);
