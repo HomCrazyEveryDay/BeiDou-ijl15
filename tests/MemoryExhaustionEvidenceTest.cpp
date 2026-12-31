@@ -262,6 +262,7 @@ int RunDump()
 {
     ClientLog::Initialize();
     SetEnvironmentVariableW(L"BEIDOU_MEMORY_TELEMETRY_SECONDS", L"10");
+    SetEnvironmentVariableW(L"BEIDOU_SOUND_DIAG", nullptr);
     MemoryTelemetry::Start();
     Sleep(500);
     const std::string telemetry = ReadFileText(FindLog(L"ijl15-memory-*.log"));
@@ -328,6 +329,7 @@ int RunDump()
     std::printf("INFO dumps that released reserve: %zu\n", released);
     Require(emergency.find("written=0") == std::string::npos, "no dump write failed");
     Require(emergency.find("memory_telemetry_config enabled=1 intervalSec=10") != std::string::npos, "telemetry config logged");
+    Require(emergency.find("soundDiag=0 started=1") != std::string::npos, "sound queue inspection is opt-in");
     return g_failures ? 1 : 0;
 }
 }
