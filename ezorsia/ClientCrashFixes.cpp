@@ -230,6 +230,8 @@ void ClientCrashFixes::Install()
         SoundAllocationFallback::Install() ? 1 : 0);
     CrashReporter::RecordEvent("mob.init.fix", "ready=%d",
         MobInitializationFix::Install(GetModuleHandleW(nullptr)) ? 1 : 0);
+    CrashReporter::RecordEvent("mob.status.queue.init", "ready=%d",
+        MobInitializationFix::InstallStatusQueueInit(GetModuleHandleW(nullptr)) ? 1 : 0);
     CrashReporter::RecordEvent("inventory.refresh", "ready=%d",
         InventoryRefreshFix::Install(GetModuleHandleW(nullptr)) ? 1 : 0);
     CrashReporter::RecordEvent("charSelect.focus", "ready=%d",

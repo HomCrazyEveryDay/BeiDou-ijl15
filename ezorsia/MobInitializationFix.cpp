@@ -56,17 +56,58 @@ __declspec(naked) void SelectInitialAction() {
         jmp dword ptr [resume]
     }
 }
+
+bool SupportedImage(const BYTE* base) {
+    if (!base) return false;
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < 0x40 || dos->e_lfanew > 0x1000) return false;
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS32*>(base + dos->e_lfanew);
+    return nt->Signature == IMAGE_NT_SIGNATURE && nt->FileHeader.Machine == IMAGE_FILE_MACHINE_I386
+        && nt->FileHeader.TimeDateStamp == 0x4B7C15C9 && nt->OptionalHeader.SizeOfImage == 0xA94000;
+}
+}
+
+bool MobInitializationFix::InstallStatusQueueInit(HMODULE module) {
+    auto* base = reinterpret_cast<BYTE*>(module);
+    if (!SupportedImage(base)) return false;
+
+    // CMob's constructor skips +528 between the zero stores to +524 and +52C.
+    // A stale nonzero value queues movement-related statuses at 0066C34E and
+    // prevents Update (00668397) from draining them. Only initialize at birth.
+    const BYTE zeroRegister[] = {0x33,0xdb,0x89,0x9e,0x88,0,0,0};
+    const BYTE queueAddress[] = {0x8d,0x86,0x30,5,0,0,0x89,0x8e,0x20,5,0,0};
+    const BYTE original[] = {0x89,0x9e,0x24,5,0,0};
+    const BYTE queueInit[] = {0x88,0x9e,0x2c,5,0,0,0x89,0x58,8,0x89,0x58,12,0x89,0x58,16};
+    const BYTE defer[] = {0x39,0x9e,0x28,5,0,0,0x74,0x5e};
+    const BYTE drain[] = {0x39,0xbb,0x28,5,0,0,0x0f,0x85,0xb5,0,0,0};
+    if (memcmp(base+0x2621f1,zeroRegister,sizeof(zeroRegister))
+        || memcmp(base+0x2623f1,queueAddress,sizeof(queueAddress))
+        || memcmp(base+0x262403,queueInit,sizeof(queueInit))
+        || memcmp(base+0x26c34e,defer,sizeof(defer))
+        || memcmp(base+0x268397,drain,sizeof(drain))) return false;
+
+    // EAX already points at CMob+530 and EBX is zero. Two short stores
+    // [eax-0x0C] and [eax-0x08] fit the original six bytes, preserving flags.
+    const BYTE init[] = {0x89,0x58,0xf4,0x89,0x58,0xf8};
+    static_assert(sizeof(init) == sizeof(original), "CMob constructor instruction size");
+    auto* site = base+0x2623fd;
+    if (!memcmp(site,init,sizeof(init))) return true;
+    if (memcmp(site,original,sizeof(original))) return false;
+    DWORD protection = 0, ignored = 0;
+    if (!VirtualProtect(site,sizeof(init),PAGE_EXECUTE_READWRITE,&protection)) return false;
+    memcpy(site,init,sizeof(init));
+    if (FlushInstructionCache(GetCurrentProcess(),site,sizeof(init))
+        && VirtualProtect(site,sizeof(init),protection,&ignored)) return true;
+    memcpy(site,original,sizeof(original));
+    FlushInstructionCache(GetCurrentProcess(),site,sizeof(original));
+    VirtualProtect(site,sizeof(original),protection,&ignored);
+    return false;
 }
 
 bool MobInitializationFix::Install(HMODULE module) {
     auto* base = reinterpret_cast<BYTE*>(module);
     if (installedClient) return base == installedClient;
-    if (!base) return false;
-    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
-    if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < 0x40 || dos->e_lfanew > 0x1000) return false;
-    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS32*>(base + dos->e_lfanew);
-    if (nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_I386
-        || nt->FileHeader.TimeDateStamp != 0x4B7C15C9 || nt->OptionalHeader.SizeOfImage != 0xA94000) return false;
+    if (!SupportedImage(base)) return false;
     const BYTE entry[] = {0x55,0x8b,0xec,0x8b,0x81,0x18,0x01,0,0};
     const BYTE fault[] = {0x39,0xba,0x50,0x02,0,0,0x74,0x25};
     const BYTE zero[] = {0x33,0xf6,0x39,0xb9,0xa0,0x02,0,0};

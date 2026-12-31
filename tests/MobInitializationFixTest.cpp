@@ -73,6 +73,85 @@ static bool Faults(bool initialization) {
     __except(GetExceptionCode()==EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER:EXCEPTION_CONTINUE_SEARCH) { return true; }
     return false;
 }
+
+// Run the original constructor stores and the apply, cancel and update gates
+// from the mapped v83 image. Stop at each branch before packet/graphics work.
+static BYTE statusMob[0x548];
+static int ApplyNow() { return 1; }
+static int Wait() { return 0; }
+__declspec(naked) static DWORD __cdecl RunBlock(DWORD address, DWORD initialEbx) {
+    __asm {
+        mov edx, [esp+4]
+        push ebx
+        mov ebx, [esp+0ch]
+        push esi
+        push edi
+        mov esi, offset statusMob
+        mov ecx, 100
+        xor edi, edi
+        call edx
+        pop edi
+        pop esi
+        pop ebx
+        ret
+    }
+}
+static void CheckGates(bool waiting) {
+    Require(RunBlock(N(0x66c34c),0)==!waiting,"apply gate");
+    Require(RunBlock(N(0x66c46f),0)==!waiting,"cancel gate");
+    auto& count=*reinterpret_cast<DWORD*>(statusMob+0x538);
+    const DWORD self=reinterpret_cast<DWORD>(statusMob);
+    Require(!RunBlock(N(0x668397),self),"empty queue never drained");
+    count=3;
+    Require(RunBlock(N(0x668397),self)==!waiting,"queued effects wait only while deferred");
+    count=0;
+}
+static void CheckConstructor(bool fixed) {
+    // Three values observed on moving targets with the Fire Demon icon.
+    for (DWORD stale : {0x90009000u,0xfa3a65b5u,0x696d2e77u,0u,1u}) {
+        memset(statusMob,0xa5,sizeof(statusMob));
+        auto& pending=*reinterpret_cast<DWORD*>(statusMob+0x528);
+        pending=stale;
+        Require(RunBlock(N(0x6623f1),0)==reinterpret_cast<DWORD>(statusMob+0x530),"queue pointer preserved");
+        Require(pending==(fixed ? 0u : stale),"only fixed constructor resets deferred state");
+        Require(*reinterpret_cast<DWORD*>(statusMob+0x520)==100 && !*reinterpret_cast<DWORD*>(statusMob+0x524)
+            && !statusMob[0x52c] && statusMob[0x52d]==0xa5 && statusMob[0x51f]==0xa5,
+            "adjacent constructor fields preserved");
+        Require(*reinterpret_cast<DWORD*>(statusMob+0x530)==0xaf8274 && !*reinterpret_cast<DWORD*>(statusMob+0x538)
+            && !*reinterpret_cast<DWORD*>(statusMob+0x53c) && !*reinterpret_cast<DWORD*>(statusMob+0x540)
+            && statusMob[0x544]==0xa5,"native queue initialization preserved");
+        CheckGates(!fixed && stale!=0);
+        pending=1; CheckGates(true);
+        pending=0; CheckGates(false);
+    }
+}
+static void TestStatusQueue(BYTE* base) {
+    const auto module=reinterpret_cast<HMODULE>(base);
+    *reinterpret_cast<BYTE*>(N(0x662418))=0xc3;
+    Jump(N(0x66c356),Wait); Jump(N(0x66c3b4),ApplyNow);
+    Jump(N(0x66c479),Wait); Jump(N(0x66c4d3),ApplyNow);
+    Jump(N(0x668458),Wait); Jump(N(0x6683af),ApplyNow);
+    CheckConstructor(false);
+    puts("PASS baseline: stale mob state blocks native status apply, cancel and queue draining");
+    Require(!MobInitializationFix::InstallStatusQueueInit(nullptr),"reject absent client");
+    for (DWORD offset : {0x2621f1,0x2623f1,0x2623fd,0x262403,0x26c34e,0x268397}) {
+        base[offset]^=1;
+        BYTE before[6];memcpy(before,base+0x2623fd,sizeof(before));
+        Require(!MobInitializationFix::InstallStatusQueueInit(module),"reject changed status code");
+        Require(!memcmp(before,base+0x2623fd,sizeof(before)),"failed install leaves code alone");
+        base[offset]^=1;
+    }
+    DWORD old=0;
+    Require(VirtualProtect(base+0x262000,0x1000,PAGE_EXECUTE_READ,&old)!=FALSE,"protect constructor page");
+    Require(MobInitializationFix::InstallStatusQueueInit(module),"install mob status initialization");
+    Require(MobInitializationFix::InstallStatusQueueInit(module),"idempotent status installation");
+    MEMORY_BASIC_INFORMATION memory{};
+    Require(VirtualQuery(base+0x2623fd,&memory,sizeof(memory))==sizeof(memory)
+        && memory.Protect==PAGE_EXECUTE_READ,"restore constructor protection");
+    CheckConstructor(true);
+    puts("PASS fixed: native status gates open on spawn; subsequent deferral and release preserved");
+}
+
 int main(int argc,char** argv) {
     Require(argc==2,"client path");BYTE* base=Map(argv[1]);
     Jump(N(0x416563),TemplateMove);
@@ -88,6 +167,7 @@ int main(int argc,char** argv) {
     base[0x26b599]=saved;
     Require(MobInitializationFix::Install(reinterpret_cast<HMODULE>(base)),"install verified patch");
     Require(MobInitializationFix::Install(reinterpret_cast<HMODULE>(base)),"idempotent install");
+    TestStatusQueue(base);
     // Verified native CALL [eax+4] provides the real owner return address.
     // The outer EBP frames model the inspected vector/CMob init return sites.
     Jump(N(0x9b13e7),ReturnFromCallbackSite);
