@@ -107,6 +107,13 @@ namespace HurricaneDamageSync {
 static void BeginIncomingPacket() { ++g_incomingDepth; }
 static void EndIncomingPacket() { --g_incomingDepth; }
 }
+namespace MageSynergy {
+static bool HandlePacket(const unsigned char*, unsigned long) { return false; }
+static void BeginIncomingPacket(const unsigned char*, unsigned long) {}
+static void EndIncomingPacket() {}
+static void Update(unsigned long) {}
+static void Reset() {}
+}
 namespace ShadowPartnerDamageSync {
 static void TrackIncomingAttackPacket(const unsigned char*, unsigned long) {}
 static void BeginIncomingPacket() {}

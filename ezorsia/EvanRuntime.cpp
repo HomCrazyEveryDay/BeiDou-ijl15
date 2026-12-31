@@ -745,6 +745,12 @@ extern "C" bool TestPursuitReceive(const unsigned char* data, unsigned long size
 extern "C" int TestPursuitSelect(int skill, void* position, RECT* rect, void** targets, unsigned now) { return SelectPursuit(skill, position, rect, targets, now); }
 #endif
 bool EvanPursuit::HandlePacket(const unsigned char* data, unsigned long size) { return ReceivePursuit(data, size, GetTickCount()); }
+unsigned EvanPursuit::ActiveTarget(unsigned now) {
+    AcquireSRWLockShared(&pursuitLock);
+    const auto state = pursuit;
+    ReleaseSRWLockShared(&pursuitLock);
+    return now - state.receivedAt < state.duration ? state.oid : 0;
+}
 void EvanPursuit::Reset() {
     AcquireSRWLockExclusive(&pursuitLock);
     pursuit = {};

@@ -119,6 +119,10 @@ static void RefreshMobHpBarTimer(void* mob) {
     Require(mob == &g_mobs[0] || mob == &g_mobs[1], "only a resolved mob can refresh");
     ++refreshes;
 }
+#include "MageSynergy.h"
+namespace MageSynergy {
+Impact ResolveAtNativeImpact(void*, int, int, int, int&, bool&) { return Impact::Native; }
+}
 #include "DamageHooksUnderTest.h"
 
 

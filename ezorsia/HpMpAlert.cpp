@@ -28,6 +28,7 @@
 #include "IntegratedFinalAttack.h"
 #include "SnipeDamageSync.h"
 #include "HurricaneDamageSync.h"
+#include "MageSynergy.h"
 #include "ShadowPartnerDamageSync.h"
 #include "ComboTempestDamage.h"
 #include "StackedBuffIcons.h"
@@ -727,6 +728,13 @@ static void __fastcall ShowMobDamage_Hook(void* pThis, void* edx, int damage, in
         }
         int synchronizedDamage = 0;
         bool synchronizedCritical = false;
+        const auto lightning = MageSynergy::ResolveAtNativeImpact(
+            pThis, damage, lineIndex, compact, synchronizedDamage, synchronizedCritical);
+        if (lightning == MageSynergy::Impact::Deferred) return;
+        if (lightning == MageSynergy::Impact::Replace) {
+            g_ShowMobDamage(pThis, edx, synchronizedDamage, lineIndex, synchronizedCritical ? 1 : 0, compact);
+            return;
+        }
         const auto shadow = ShadowPartnerDamageSync::ResolveAtNativeImpact(
             pThis, damage, lineIndex, compact, synchronizedDamage, synchronizedCritical);
         if (shadow == ShadowPartnerDamageSync::LocalResult::Deferred) {
@@ -822,6 +830,8 @@ static void ProcessPacketBody(void* pThis, void* edx, CInPacket* packet) {
         reinterpret_cast<const unsigned char*>(packet->Data), packet->DataLen)) return;
     if (packet && EvanPursuit::HandlePacket(
         reinterpret_cast<const unsigned char*>(packet->Data), packet->DataLen)) return;
+    if (packet && MageSynergy::HandlePacket(
+        reinterpret_cast<const unsigned char*>(packet->Data), packet->DataLen)) return;
     if (packet) EvanSpDiagnostics::Observe("received",
         reinterpret_cast<const unsigned char*>(packet->Data), packet->DataLen);
     if(packet) EvanMountDiagnostics::Log("received", reinterpret_cast<const unsigned char*>(packet->Data),packet->DataLen);
@@ -858,6 +868,8 @@ static void ProcessPacketBody(void* pThis, void* edx, CInPacket* packet) {
             packet->DataLen);
     }
     HurricaneDamageSync::BeginIncomingPacket();
+    MageSynergy::BeginIncomingPacket(packet ? reinterpret_cast<const unsigned char*>(packet->Data) : nullptr,
+        packet ? packet->DataLen : 0);
     if (packet) ShadowPartnerDamageSync::TrackIncomingAttackPacket(
         reinterpret_cast<const unsigned char*>(packet->Data), packet->DataLen);
     ShadowPartnerDamageSync::BeginIncomingPacket();
@@ -871,6 +883,7 @@ static void ProcessPacketBody(void* pThis, void* edx, CInPacket* packet) {
         if(packet) EvanMountDiagnostics::Log("native_return", reinterpret_cast<const unsigned char*>(packet->Data),packet->DataLen);
     } __finally {
         HurricaneDamageSync::EndIncomingPacket();
+        MageSynergy::EndIncomingPacket();
         ShadowPartnerDamageSync::EndIncomingPacket();
         AbsoluteDefenseSync::EndIncomingAttackPacket();
     }
@@ -915,6 +928,7 @@ void HookHpMpAlertRecv(bool enable) {
     if (!enable) {
         ComboTempestDamage::Reset();
         EvanPursuit::Reset();
+        MageSynergy::Reset();
         SkillPointSync::Reset();
         DualBlade::Reset();
         ShadowPartnerDamageSync::Reset();
@@ -937,6 +951,7 @@ void UpdateQueuedMobDamageDisplay() {
     ComboTempestDamage::Update();
     DualBlade::UpdateEffects(GetTickCount());
     ShadowPartnerDamageSync::Update();
+    MageSynergy::Update(GetTickCount());
     if (!g_mobDamageQueueLockInitialized) {
         return;
     }
@@ -1008,6 +1023,7 @@ void OnMobDamageFieldInit() {
     EvanPursuit::Reset();
     ComboTempestDamage::Reset();
     HurricaneDamageSync::Reset();
+    MageSynergy::Reset();
     ShadowPartnerDamageSync::Reset();
     AbsoluteDefenseSync::Reset();
     ResetBossVenomVisualTargets();
@@ -1031,6 +1047,7 @@ void OnMobDamageFieldDispose() {
     EvanPursuit::Reset();
     ComboTempestDamage::Reset();
     HurricaneDamageSync::Reset();
+    MageSynergy::Reset();
     ShadowPartnerDamageSync::Reset();
     AbsoluteDefenseSync::Reset();
     ResetBossVenomVisualTargets();

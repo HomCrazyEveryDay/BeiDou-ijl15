@@ -251,6 +251,9 @@
     <ClInclude Include="LauncherGate.h" />
     <ClInclude Include="SnipeDamageSync.h" />
     <ClInclude Include="HurricaneDamageSync.h" />
+    <ClInclude Include="MageSynergy.h" />
+    <ClInclude Include="IceFreezeDiagnostics.h" />
+    <ClInclude Include="MobStatusCanvas.h" />
     <ClInclude Include="ShadowPartnerAttack.h" />
     <ClInclude Include="ShadowPartnerDamageSync.h" />
     <ClInclude Include="SkillTooltipLayout.h" />
@@ -424,6 +427,7 @@
     <ClCompile Include="LauncherGate.cpp" />
     <ClCompile Include="SnipeDamageSync.cpp" />
     <ClCompile Include="HurricaneDamageSync.cpp" />
+    <ClCompile Include="MageSynergy.cpp" />
     <ClCompile Include="ShadowPartnerDamageSync.cpp" />
     <ClCompile Include="SkillTooltipLayout.cpp" />
     <ClCompile Include="SkillPointSync.cpp" />

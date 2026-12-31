@@ -10,6 +10,7 @@
 #include "IntegratedFinalAttack.h"
 #include "SnipeDamageSync.h"
 #include "HurricaneDamageSync.h"
+#include "MageSynergy.h"
 #include "ShadowPartnerDamageSync.h"
 
 #include <cctype>
@@ -184,6 +185,7 @@ static void __fastcall SendPacket_Hook(void* pThis, void* edx, COutPacket* packe
         AbsoluteDefenseSync::TrackOutgoingAttackPacket(outgoingPacket->Data, outgoingPacket->Size);
         SnipeDamageSync::TrackOutgoingAttackPacket(outgoingPacket->Data, outgoingPacket->Size);
         HurricaneDamageSync::TrackOutgoingAttackPacket(outgoingPacket->Data, outgoingPacket->Size);
+        MageSynergy::TrackOutgoingAttackPacket(outgoingPacket->Data, outgoingPacket->Size);
         ShadowPartnerDamageSync::TrackOutgoingAttackPacket(outgoingPacket->Data, outgoingPacket->Size);
     }
     const bool reactorTracked=outgoingPacket && ReactorTimingDiagnostics::Send(outgoingPacket->Data,outgoingPacket->Size);

@@ -57,6 +57,15 @@
     <ClInclude Include="HurricaneDamageSync.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="IceFreezeDiagnostics.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="MobStatusCanvas.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="MageSynergy.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="ShadowPartnerAttack.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -572,6 +581,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="HurricaneDamageSync.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="MageSynergy.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="ShadowPartnerDamageSync.cpp">

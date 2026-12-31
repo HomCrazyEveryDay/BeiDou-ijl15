@@ -119,6 +119,7 @@ int main(int argc,char** argv) {
     RECT rect{-970,-203,-555,-80};void* selected=nullptr;
     Check(TestPursuitSelect(22171002,&position,&rect,&selected,100)==-1,"no private mark, even with shared curse");
     Receive(70002,30000,100);
+    Check(EvanPursuit::ActiveTarget(101)==70002 && EvanPursuit::ActiveTarget(30100)==0,"status corner follows private pursuit expiry");
     Check(TestPursuitSelect(22171002,&position,&rect,&selected,101)==1 && selected==b,"diagonal remote target beats nearer decoy");
     Check(rect.left==-2170 && rect.top==-1095 && rect.right==1030 && rect.bottom==905,"bounded symmetric range");
     Check(TestPursuitSelect(22171003,&position,&rect,&selected,101)==-1,"other skills unchanged");

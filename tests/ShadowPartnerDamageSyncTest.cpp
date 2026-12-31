@@ -111,6 +111,10 @@ static bool TryResolveLocalDamage(void*, int, int&, bool&) { return false; }
 }
 namespace AbsoluteDefenseSync { static bool ShouldSuppressLocalDamage(void*) { return false; } }
 namespace IntegratedFinalAttack { static bool TakeAdditionalDisplayedDamage(void*, int, int, int&) { return false; } }
+#include "MageSynergy.h"
+namespace MageSynergy {
+Impact ResolveAtNativeImpact(void*, int, int, int, int&, bool&) { return Impact::Native; }
+}
 #include "DamageHooksUnderTest.h"
 
 static void PutInt(std::vector<unsigned char>& bytes, size_t offset, int value) {
